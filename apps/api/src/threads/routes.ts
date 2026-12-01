@@ -10,6 +10,21 @@ const CreateThreadSchema = z.object({
   memberUserIds: z.array(z.string().min(1)).max(20).default([]),
 });
 
+type ThreadRow = {
+  id: string;
+  title: string | null;
+  createdAt: number;
+};
+
+type LastPostRow = {
+  id: string;
+  authorId: string;
+  authorDisplayName: string;
+  mediaType: "image" | "video" | null;
+  caption: string | null;
+  publishedAt: number;
+};
+
 function threadMembers(sqlite: Database.Database, threadId: string) {
   return sqlite
     .prepare(
@@ -22,6 +37,66 @@ function threadMembers(sqlite: Database.Database, threadId: string) {
     .all(threadId) as Array<{ id: string; displayName: string; username: string }>;
 }
 
+function threadLastPost(sqlite: Database.Database, threadId: string) {
+  const row = sqlite
+    .prepare(
+      `SELECT p.id,
+              p.author_id AS authorId,
+              u.display_name AS authorDisplayName,
+              (
+                SELECT pa.media_type
+                FROM post_assets pa
+                WHERE pa.post_id = p.id
+                ORDER BY pa.position ASC
+                LIMIT 1
+              ) AS mediaType,
+              p.caption,
+              COALESCE(p.published_at, p.visible_at, p.created_at) AS publishedAt
+       FROM posts p
+       JOIN users u ON u.id = p.author_id
+       WHERE p.thread_id = ? AND p.status = 'published'
+       ORDER BY COALESCE(p.published_at, p.visible_at, p.created_at) DESC, p.created_at DESC, p.id DESC
+       LIMIT 1`,
+    )
+    .get(threadId) as LastPostRow | undefined;
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    authorId: row.authorId,
+    authorDisplayName: row.authorDisplayName,
+    mediaType: row.mediaType,
+    caption: row.caption,
+    publishedAt: new Date(row.publishedAt).toISOString(),
+  };
+}
+
+function threadUnreadCount(sqlite: Database.Database, threadId: string, currentUserId: string): number {
+  const row = sqlite
+    .prepare(
+      `SELECT COUNT(*) AS count
+       FROM posts p
+       LEFT JOIN post_views pv ON pv.post_id = p.id AND pv.user_id = ?
+       WHERE p.thread_id = ?
+         AND p.status = 'published'
+         AND p.author_id != ?
+         AND pv.watched_at IS NULL`,
+    )
+    .get(currentUserId, threadId, currentUserId) as { count: number };
+  return row.count;
+}
+
+function formatThreadSummary(sqlite: Database.Database, row: ThreadRow, currentUserId: string) {
+  return {
+    id: row.id,
+    title: row.title,
+    createdAt: new Date(row.createdAt).toISOString(),
+    members: threadMembers(sqlite, row.id),
+    unreadCount: threadUnreadCount(sqlite, row.id, currentUserId),
+    lastPost: threadLastPost(sqlite, row.id),
+  };
+}
+
 export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Database): void {
   app.get("/threads", async (request, reply) => {
     const user = requireUser(request, reply, sqlite);
@@ -29,21 +104,23 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
 
     const rows = sqlite
       .prepare(
-        `SELECT t.id, t.title, t.created_at AS createdAt
+        `SELECT t.id, t.title, t.created_at AS createdAt,
+                (
+                  SELECT COALESCE(p.published_at, p.visible_at, p.created_at)
+                  FROM posts p
+                  WHERE p.thread_id = t.id AND p.status = 'published'
+                  ORDER BY COALESCE(p.published_at, p.visible_at, p.created_at) DESC, p.created_at DESC, p.id DESC
+                  LIMIT 1
+                ) AS lastPostTimestamp
          FROM threads t
          JOIN thread_members tm ON tm.thread_id = t.id
          WHERE tm.user_id = ?
-         ORDER BY t.created_at DESC, t.id DESC`,
+         ORDER BY COALESCE(lastPostTimestamp, t.created_at) DESC, t.id DESC`,
       )
-      .all(user.id) as Array<{ id: string; title: string | null; createdAt: number }>;
+      .all(user.id) as Array<ThreadRow & { lastPostTimestamp: number | null }>;
 
     return {
-      threads: rows.map((row) => ({
-        id: row.id,
-        title: row.title,
-        createdAt: new Date(row.createdAt).toISOString(),
-        members: threadMembers(sqlite, row.id),
-      })),
+      threads: rows.map((row) => formatThreadSummary(sqlite, row, user.id)),
     };
   });
 
@@ -60,6 +137,27 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
       .all(...memberIds) as Array<{ id: string }>;
     if (found.length !== memberIds.length) {
       return reply.code(400).send({ error: "unknown_member" });
+    }
+
+    if (parsed.data.title === undefined && memberIds.length === 2) {
+      const existing = sqlite
+        .prepare(
+          `SELECT t.id, t.title, t.created_at AS createdAt
+           FROM threads t
+           WHERE t.title IS NULL
+             AND (SELECT COUNT(*) FROM thread_members tm WHERE tm.thread_id = t.id) = 2
+             AND EXISTS (SELECT 1 FROM thread_members tm WHERE tm.thread_id = t.id AND tm.user_id = ?)
+             AND EXISTS (SELECT 1 FROM thread_members tm WHERE tm.thread_id = t.id AND tm.user_id = ?)
+           ORDER BY t.created_at ASC, t.id ASC
+           LIMIT 1`,
+        )
+        .get(memberIds[0], memberIds[1]) as ThreadRow | undefined;
+
+      if (existing) {
+        return reply.code(200).send({
+          thread: formatThreadSummary(sqlite, existing, user.id),
+        });
+      }
     }
 
     const threadId = randomUUID();
@@ -83,6 +181,8 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
         title: parsed.data.title ?? null,
         createdAt: new Date(now).toISOString(),
         members: threadMembers(sqlite, threadId),
+        unreadCount: 0,
+        lastPost: null,
       },
     });
   });
@@ -100,14 +200,18 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
       .prepare(
         `SELECT p.id, p.author_id AS authorId, u.display_name AS authorDisplayName,
                 p.caption, p.status, p.created_at AS createdAt, p.visible_at AS visibleAt,
-                p.published_at AS publishedAt
+                p.published_at AS publishedAt,
+                pv.first_seen_at AS myFirstSeenAt,
+                pv.watched_at AS myWatchedAt,
+                pv.playback_position_ms AS myPlaybackPositionMs
          FROM posts p
          JOIN users u ON u.id = p.author_id
+         LEFT JOIN post_views pv ON pv.post_id = p.id AND pv.user_id = ?
          WHERE p.thread_id = ?
            AND (p.status = 'published' OR (p.author_id = ? AND p.status = 'scheduled'))
-         ORDER BY p.created_at ASC, p.id ASC`,
+         ORDER BY COALESCE(p.published_at, p.visible_at, p.created_at) ASC, p.created_at ASC, p.id ASC`,
       )
-      .all(params.data.threadId, user.id) as Array<{
+      .all(user.id, params.data.threadId, user.id) as Array<{
         id: string;
         authorId: string;
         authorDisplayName: string;
@@ -116,6 +220,9 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
         createdAt: number;
         visibleAt: number;
         publishedAt: number | null;
+        myFirstSeenAt: number | null;
+        myWatchedAt: number | null;
+        myPlaybackPositionMs: number | null;
       }>;
 
     const assetStatement = sqlite.prepare(
@@ -125,10 +232,22 @@ export function registerThreadRoutes(app: FastifyInstance, sqlite: Database.Data
 
     return {
       posts: posts.map((post) => ({
-        ...post,
+        id: post.id,
+        authorId: post.authorId,
+        authorDisplayName: post.authorDisplayName,
+        caption: post.caption,
+        status: post.status,
         createdAt: new Date(post.createdAt).toISOString(),
         visibleAt: new Date(post.visibleAt).toISOString(),
         publishedAt: post.publishedAt === null ? null : new Date(post.publishedAt).toISOString(),
+        myView:
+          post.myFirstSeenAt !== null
+            ? {
+                firstSeenAt: new Date(post.myFirstSeenAt).toISOString(),
+                watchedAt: post.myWatchedAt === null ? null : new Date(post.myWatchedAt).toISOString(),
+                playbackPositionMs: post.myPlaybackPositionMs,
+              }
+            : null,
         assets: (assetStatement.all(post.id) as Array<Record<string, unknown>>).map((asset) => ({
           ...asset,
           capturedAt:

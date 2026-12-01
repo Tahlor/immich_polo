@@ -32,6 +32,7 @@ export function registerPostRoutes(app: FastifyInstance, sqlite: Database.Databa
 
     const post = findPost(sqlite, params.data.postId);
     if (!post) return reply.code(404).send({ error: "post_not_found" });
+    if (!isThreadMember(sqlite, user.id, post.threadId)) return reply.code(403).send({ error: "not_thread_member" });
     if (post.authorId !== user.id) return reply.code(403).send({ error: "not_post_author" });
     if (post.status !== "scheduled") return reply.code(409).send({ error: "post_not_scheduled" });
 
@@ -56,6 +57,7 @@ export function registerPostRoutes(app: FastifyInstance, sqlite: Database.Databa
     if (!params.success) return reply.code(400).send({ error: "invalid_request" });
     const post = findPost(sqlite, params.data.postId);
     if (!post) return reply.code(404).send({ error: "post_not_found" });
+    if (!isThreadMember(sqlite, user.id, post.threadId)) return reply.code(403).send({ error: "not_thread_member" });
     if (post.authorId !== user.id) return reply.code(403).send({ error: "not_post_author" });
 
     sqlite.prepare("DELETE FROM posts WHERE id = ?").run(post.id);

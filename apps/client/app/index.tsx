@@ -1,20 +1,34 @@
-import { StatusBar } from "expo-status-bar";
 import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { DraftPreview } from "../components/DraftPreview";
-import { ComposeController, safeCapturedAt, scheduledInstant, type ComposeState, type DraftMedia, type SendTransport } from "../lib/compose";
-import { AuthorizedImage } from "../components/AuthorizedImage";
-import { AuthorizedVideo } from "../components/AuthorizedVideo";
 import {
-  bearerHeaders,
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  FlatList,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Avatar } from "../components/Avatar";
+import { ComposeModal } from "../components/ComposeModal";
+import { ImmichPickerModal, type ImmichFilter } from "../components/ImmichPickerModal";
+import { MediaPlayerModal } from "../components/MediaPlayerModal";
+import { PostBubble } from "../components/PostBubble";
+import { SettingsModal } from "../components/SettingsModal";
+import {
   cancelSend,
-  getSendStatus,
   createImmichConnection,
   createPostFromImmich,
   createThread,
+  deletePost,
   getMe,
+  getSendStatus,
   listImmichAssets,
   listImmichConnections,
   listPosts,
@@ -22,30 +36,34 @@ import {
   listUsers,
   login,
   logout,
-  pickerThumbnailUrl,
-  POLO_API_URL,
   PoloApiError,
   register,
+  reschedulePost,
   uploadLocalPost,
   type ImmichAsset,
   type ImmichConnection,
   type LocalUploadFile,
   type PostSummary,
+  type PostViewSummary,
   type PublicUser,
   type ThreadSummary,
 } from "../lib/api";
+import { ComposeController, safeCapturedAt, type ComposeState, type DraftMedia, type SendTransport } from "../lib/compose";
 import { clearSessionToken, loadSessionToken, saveSessionToken } from "../lib/session";
+import {
+  colors,
+  firstName,
+  formatFriendlyError,
+  formatRelativeTime,
+  isPostUnwatched,
+  threadDisplayName,
+} from "../lib/theme";
 
 type AppSession = { token: string; user: PublicUser };
 type AuthMode = "login" | "register";
 
 const DEFAULT_IMMICH_URL = process.env.EXPO_PUBLIC_DEFAULT_IMMICH_URL ?? "";
-
-function errorMessage(error: unknown): string {
-  if (error instanceof PoloApiError) return error.code.replaceAll("_", " ");
-  if (error instanceof Error) return error.message;
-  return "Unexpected error";
-}
+const AUTO_REFRESH_MS = 15_000;
 
 function filenameFor(asset: ImagePicker.ImagePickerAsset): string {
   if (asset.fileName) return asset.fileName;
@@ -66,14 +84,33 @@ function toLocalUploadFile(asset: ImagePicker.ImagePickerAsset): LocalUploadFile
   };
 }
 
+function lastPostPreview(thread: ThreadSummary): string {
+  const last = thread.lastPost;
+  if (!last) return "No Polos yet";
+  const time = formatRelativeTime(last.publishedAt);
+  if (last.caption?.trim()) {
+    return `${last.caption.trim()}${time ? ` · ${time}` : ""}`;
+  }
+  const mediaLabel =
+    last.mediaType === "video" ? "🎥 Video" : last.mediaType === "image" ? "📷 Photo" : "Polo";
+  return time ? `${mediaLabel} · ${time}` : mediaLabel;
+}
+
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+
   const [booting, setBooting] = useState(true);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
   const [session, setSession] = useState<AppSession | null>(null);
+
+  // Auth form
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [registrationSecret, setRegistrationSecret] = useState("");
+
+  // Shared state
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -81,28 +118,50 @@ export default function HomeScreen() {
   const [connections, setConnections] = useState<ImmichConnection[]>([]);
   const [selectedThread, setSelectedThread] = useState<ThreadSummary | null>(null);
   const [posts, setPosts] = useState<PostSummary[]>([]);
-  const [showConnectionForm, setShowConnectionForm] = useState(false);
-  const [immichUrl, setImmichUrl] = useState(DEFAULT_IMMICH_URL);
-  const [immichApiKey, setImmichApiKey] = useState("");
+  const [loadingPosts, setLoadingPosts] = useState(false);
+
+  // Modals
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [showImmichPicker, setShowImmichPicker] = useState(false);
+  const [immichFilter, setImmichFilter] = useState<ImmichFilter>("all");
   const [immichAssets, setImmichAssets] = useState<ImmichAsset[]>([]);
   const [immichNextCursor, setImmichNextCursor] = useState<string | null>(null);
-  const [compose, setCompose] = useState<ComposeState>({ draft: null, attempt: null, phase: "review", error: null });
+  const [immichLoading, setImmichLoading] = useState(false);
+  const [immichError, setImmichError] = useState<string | null>(null);
+  const [playerIndex, setPlayerIndex] = useState<number | null>(null);
+  const [composeModalVisible, setComposeModalVisible] = useState(false);
+
+  // Composer
+  const [compose, setCompose] = useState<ComposeState>({
+    draft: null,
+    attempt: null,
+    phase: "review",
+    error: null,
+  });
   const [composer] = useState(() => new ComposeController(randomUUID, setCompose));
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const selectedThreadId = useRef<string | null>(null);
-  const sessionToken = useRef<string | null>(null);
-  sessionToken.current = session?.token ?? null;
+
+  // Refs for race-safe async updates
+  const selectedThreadIdRef = useRef<string | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
+  const threadRequestGenRef = useRef(0);
+  sessionTokenRef.current = session?.token ?? null;
+
   const sending = composer.sending;
   const reviewingHere = compose.draft?.threadId === selectedThread?.id;
   const canChangeDraft = !sending && !compose.attempt;
-
-
   const primaryConnection = connections[0] ?? null;
+
   const otherUsers = useMemo(
-    () => users.filter((user) => user.id !== session?.user.id),
+    () => users.filter((u) => u.id !== session?.user.id),
     [users, session?.user.id],
   );
+
+  const unwatchedPosts = useMemo(() => {
+    if (!session) return [];
+    return posts.filter((p) => isPostUnwatched(p, session.user.id));
+  }, [posts, session]);
 
   const refreshHome = useCallback(async (current: AppSession) => {
     const [nextThreads, nextUsers, nextConnections] = await Promise.all([
@@ -110,54 +169,156 @@ export default function HomeScreen() {
       listUsers(current.token),
       listImmichConnections(current.token),
     ]);
+    if (sessionTokenRef.current !== current.token && sessionTokenRef.current !== null) return;
     setThreads(nextThreads);
     setUsers(nextUsers);
     setConnections(nextConnections);
   }, []);
 
   const refreshPosts = useCallback(async (current: AppSession, threadId: string) => {
+    const gen = ++threadRequestGenRef.current;
     const next = await listPosts(current.token, threadId);
-    if (selectedThreadId.current === threadId && sessionToken.current === current.token) setPosts(next);
+    if (
+      threadRequestGenRef.current === gen &&
+      selectedThreadIdRef.current === threadId &&
+      sessionTokenRef.current === current.token
+    ) {
+      setPosts(next);
+    }
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      const token = await loadSessionToken();
-      if (!token) {
-        if (active) setBooting(false);
-        return;
-      }
-      try {
-        const user = await getMe(token);
-        const current = { token, user };
-        await refreshHome(current);
-        if (active) setSession(current);
-      } catch {
+  // Resilient session startup: only clear token on 401
+  const bootstrapSession = useCallback(async () => {
+    setBooting(true);
+    setOfflineError(null);
+    const token = await loadSessionToken();
+    if (!token) {
+      setBooting(false);
+      return;
+    }
+    try {
+      const user = await getMe(token);
+      const current = { token, user };
+      sessionTokenRef.current = token;
+      await refreshHome(current);
+      setSession(current);
+    } catch (err) {
+      if (err instanceof PoloApiError && err.status === 401) {
         await clearSessionToken();
-        if (active) setSession(null);
-      } finally {
-        if (active) setBooting(false);
+        setSession(null);
+      } else {
+        setOfflineError(formatFriendlyError(err));
       }
-    })();
-    return () => { active = false; };
+    } finally {
+      setBooting(false);
+    }
   }, [refreshHome]);
+
+  useEffect(() => {
+    void bootstrapSession();
+  }, [bootstrapSession]);
+
+  // Foreground auto-refresh (AppState / visibilitychange + 15s interval)
+  useEffect(() => {
+    if (!session) return;
+
+    const refreshActiveView = () => {
+      const activeThreadId = selectedThreadIdRef.current;
+      if (activeThreadId) {
+        void refreshPosts(session, activeThreadId).catch(() => undefined);
+      } else {
+        void refreshHome(session).catch(() => undefined);
+      }
+    };
+
+    const interval = setInterval(refreshActiveView, AUTO_REFRESH_MS);
+
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") refreshActiveView();
+    });
+
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        refreshActiveView();
+      }
+    };
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
+
+    return () => {
+      clearInterval(interval);
+      appStateSub.remove();
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
+    };
+  }, [refreshHome, refreshPosts, session]);
+
+  // Android hardware back button handling
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (playerIndex !== null) {
+        setPlayerIndex(null);
+        return true;
+      }
+      if (composeModalVisible) {
+        if (!sending) setComposeModalVisible(false);
+        return true;
+      }
+      if (showImmichPicker) {
+        setShowImmichPicker(false);
+        return true;
+      }
+      if (showSettings) {
+        setShowSettings(false);
+        return true;
+      }
+      if (selectedThread) {
+        selectedThreadIdRef.current = null;
+        threadRequestGenRef.current++;
+        setSelectedThread(null);
+        setPosts([]);
+        if (session) void refreshHome(session).catch(() => undefined);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    composeModalVisible,
+    playerIndex,
+    refreshHome,
+    selectedThread,
+    sending,
+    session,
+    showImmichPicker,
+    showSettings,
+  ]);
 
   const submitAuth = async () => {
     setBusy(true);
     setError(null);
     try {
-      const result = authMode === "login"
-        ? await login(username, password)
-        : await register({ username, password, displayName, registrationSecret });
+      const result =
+        authMode === "login"
+          ? await login(username.trim(), password)
+          : await register({
+              username: username.trim(),
+              password,
+              displayName: displayName.trim(),
+              registrationSecret: registrationSecret.trim(),
+            });
       await saveSessionToken(result.token);
       const current = { token: result.token, user: result.user };
+      sessionTokenRef.current = result.token;
       await refreshHome(current);
       setSession(current);
       setPassword("");
       setRegistrationSecret("");
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatFriendlyError(err));
     } finally {
       setBusy(false);
     }
@@ -166,8 +327,14 @@ export default function HomeScreen() {
   const signOut = async () => {
     const current = session;
     composer.reset();
-    selectedThreadId.current = null;
+    selectedThreadIdRef.current = null;
+    threadRequestGenRef.current++;
+    setShowSettings(false);
+    setShowImmichPicker(false);
+    setComposeModalVisible(false);
+    setPlayerIndex(null);
     setSession(null);
+    setOfflineError(null);
     setSelectedThread(null);
     setPosts([]);
     setThreads([]);
@@ -176,29 +343,57 @@ export default function HomeScreen() {
     setImmichAssets([]);
     await clearSessionToken();
     if (current) {
-      try { await logout(current.token); } catch { /* Local logout still clears this device. */ }
+      try {
+        await logout(current.token);
+      } catch {
+        // Local logout still clears this device.
+      }
     }
   };
 
   const openThread = async (thread: ThreadSummary) => {
     if (!session) return;
-    selectedThreadId.current = thread.id;
+    selectedThreadIdRef.current = thread.id;
     setPosts([]);
     setSelectedThread(thread);
     setShowImmichPicker(false);
-    setBusy(true);
+    setPlayerIndex(null);
+    setLoadingPosts(true);
     setError(null);
     try {
       await refreshPosts(session, thread.id);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatFriendlyError(err));
     } finally {
-      setBusy(false);
+      setLoadingPosts(false);
     }
   };
 
-  const startThread = async (otherUser: PublicUser) => {
-    if (!session) return;
+  const leaveThread = () => {
+    selectedThreadIdRef.current = null;
+    threadRequestGenRef.current++;
+    setSelectedThread(null);
+    setPosts([]);
+    setPlayerIndex(null);
+    setShowImmichPicker(false);
+    setError(null);
+    if (session) void refreshHome(session).catch(() => undefined);
+  };
+
+  const startOrOpenDirectThread = async (otherUser: PublicUser) => {
+    if (!session || busy) return;
+    // If an existing 1:1 thread with this person already exists, open it directly
+    const existing = threads.find(
+      (t) =>
+        !t.title &&
+        t.members.length === 2 &&
+        t.members.some((m) => m.id === otherUser.id) &&
+        t.members.some((m) => m.id === session.user.id),
+    );
+    if (existing) {
+      await openThread(existing);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -206,52 +401,71 @@ export default function HomeScreen() {
       await refreshHome(session);
       await openThread(thread);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(formatFriendlyError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const connectImmich = async () => {
-    if (!session) return;
+  const connectImmich = async (url: string, apiKey: string): Promise<boolean> => {
+    if (!session) return false;
     setBusy(true);
-    setError(null);
+    setSettingsError(null);
     try {
-      await createImmichConnection(session.token, immichUrl.trim(), immichApiKey.trim());
-      setImmichApiKey("");
-      setShowConnectionForm(false);
+      await createImmichConnection(session.token, url, apiKey);
       await refreshHome(session);
+      return true;
     } catch (err) {
-      setError(errorMessage(err));
+      setSettingsError(formatFriendlyError(err));
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const loadImmichPicker = async (cursor?: string) => {
-    if (!session || !primaryConnection) return;
-    const destinationId = selectedThreadId.current;
-    setBusy(true);
-    setError(null);
+  const loadImmichPicker = async (filter: ImmichFilter = immichFilter, cursor?: string) => {
+    if (!session || !primaryConnection) {
+      setShowSettings(true);
+      return;
+    }
+    const destinationId = selectedThreadIdRef.current;
+    setShowImmichPicker(true);
+    setImmichFilter(filter);
+    setImmichLoading(true);
+    setImmichError(null);
+    if (!cursor) {
+      setImmichAssets([]);
+      setImmichNextCursor(null);
+    }
     try {
-      const page = await listImmichAssets(session.token, primaryConnection.id, { limit: 40, ...(cursor ? { cursor } : {}) });
-      if (selectedThreadId.current !== destinationId) return;
-      setImmichAssets((current) => cursor ? [...current, ...page.assets] : page.assets);
+      const page = await listImmichAssets(session.token, primaryConnection.id, {
+        limit: 42,
+        ...(filter !== "all" ? { type: filter } : {}),
+        ...(cursor ? { cursor } : {}),
+      });
+      if (selectedThreadIdRef.current !== destinationId) return;
+      setImmichAssets((current) => (cursor ? [...current, ...page.assets] : page.assets));
       setImmichNextCursor(page.nextCursor);
-      setShowImmichPicker(true);
     } catch (err) {
-      setError(errorMessage(err));
+      setImmichError(formatFriendlyError(err));
     } finally {
-      setBusy(false);
+      setImmichLoading(false);
     }
   };
 
   const draftContext = () => {
-    if (!session || !selectedThread || !primaryConnection) return null;
-    if (compose.draft && !reviewingHere) { setError("Return to your saved draft before choosing another item."); return null; }
+    if (!session || !selectedThread) return null;
+    if (!primaryConnection) {
+      setShowSettings(true);
+      return null;
+    }
+    if (compose.draft && !reviewingHere) {
+      setError(`Finish or cancel your draft for ${compose.draft.destination} first.`);
+      return null;
+    }
     return {
       threadId: selectedThread.id,
-      destination: selectedThread.title ?? (selectedThread.members.filter((m) => m.id !== session.user.id).map((m) => m.displayName).join(", ") || "Just me"),
+      destination: threadDisplayName(selectedThread, session.user.id),
       connectionId: primaryConnection.id,
       caption: compose.draft?.caption ?? "",
       scheduleMinutes: compose.draft?.scheduleMinutes ?? "",
@@ -263,6 +477,7 @@ export default function HomeScreen() {
     if (!context) return;
     composer.select({ ...context, media: { source: "immich", asset } });
     setShowImmichPicker(false);
+    setComposeModalVisible(true);
   };
 
   const selectLocal = async (source: "phone" | "camera") => {
@@ -274,35 +489,68 @@ export default function HomeScreen() {
     try {
       if (source === "camera") {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) throw new Error("Camera permission is required to record a Polo");
+        if (!permission.granted) {
+          throw new Error("Camera permission is required to record a Polo.");
+        }
       }
-      const result = source === "camera"
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["videos"], quality: 1, videoMaxDuration: 20 * 60 })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 1, exif: true });
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ["videos"],
+              quality: 1,
+              videoMaxDuration: 20 * 60,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ["images", "videos"],
+              quality: 1,
+              exif: true,
+            });
       const asset = result.assets?.[0];
-      if (!result.canceled && asset && sessionToken.current === token) {
+      if (!result.canceled && asset && sessionTokenRef.current === token) {
         const media: DraftMedia = {
-          source, file: toLocalUploadFile(asset), fileId: randomUUID(), mediaType: asset.type === "video" ? "video" : "image",
+          source,
+          file: toLocalUploadFile(asset),
+          fileId: randomUUID(),
+          mediaType: asset.type === "video" ? "video" : "image",
           capturedAt: safeCapturedAt(asset.exif?.DateTimeOriginal),
         };
         composer.select({ ...context, media });
         setShowImmichPicker(false);
+        setComposeModalVisible(true);
       }
-    } catch (err) { setError(errorMessage(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      setError(formatFriendlyError(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const sendTransport = (current: AppSession): SendTransport => ({
     status: (attempt) => getSendStatus(current.token, attempt.threadId, attempt.sendId),
     cancel: (attempt) => cancelSend(current.token, attempt.threadId, attempt.sendId),
     send: async (attempt, onPreparing, skipUpload) => {
-      const options = { caption: attempt.caption, visibleAt: attempt.visibleAt, sendId: attempt.sendId };
+      const options = {
+        caption: attempt.caption,
+        visibleAt: attempt.visibleAt,
+        sendId: attempt.sendId,
+      };
       if (attempt.media.source === "immich") {
-        return createPostFromImmich(current.token, attempt.threadId, { ...options, connectionId: attempt.connectionId, assetId: attempt.media.asset.id });
+        return createPostFromImmich(current.token, attempt.threadId, {
+          ...options,
+          connectionId: attempt.connectionId,
+          assetId: attempt.media.asset.id,
+        });
       }
-      return (await uploadLocalPost(current.token, attempt.threadId, attempt.connectionId, attempt.media.file, {
-        ...options, capturedAt: attempt.media.capturedAt, fileId: attempt.media.fileId, onPreparing, onProgress: setUploadProgress, skipUpload,
-      })).post;
+      return (
+        await uploadLocalPost(current.token, attempt.threadId, attempt.connectionId, attempt.media.file, {
+          ...options,
+          capturedAt: attempt.media.capturedAt,
+          fileId: attempt.media.fileId,
+          onPreparing,
+          onProgress: setUploadProgress,
+          skipUpload,
+        })
+      ).post;
     },
   });
 
@@ -311,265 +559,918 @@ export default function HomeScreen() {
     const current = session;
     const destinationId = composer.state.draft?.threadId;
     setUploadProgress(null);
-    const post = discard ? await composer.discardFailed(sendTransport(current)) : await composer.confirm(sendTransport(current));
+    const post = discard
+      ? await composer.discardFailed(sendTransport(current))
+      : await composer.confirm(sendTransport(current));
+    if (!composer.state.draft) {
+      setComposeModalVisible(false);
+    }
     if (post && destinationId) {
-      try { await refreshPosts(current, destinationId); }
-      catch { setError("Sent successfully. Refresh the conversation to see it."); }
+      try {
+        await refreshPosts(current, destinationId);
+        void refreshHome(current).catch(() => undefined);
+      } catch {
+        setError("Sent! Pull down or wait a moment to see it.");
+      }
     }
   };
 
-  let schedulePreview: string | null = null;
-  if (compose.draft?.scheduleMinutes.trim()) {
-    try { schedulePreview = new Date(compose.attempt?.visibleAt ?? scheduledInstant(compose.draft.scheduleMinutes)!).toLocaleString(); }
-    catch { schedulePreview = "Enter a valid delay in minutes"; }
-  }
+  const handleViewUpdated = useCallback((postId: string, view: PostViewSummary) => {
+    setPosts((current) =>
+      current.map((p) => (p.id === postId ? { ...p, myView: view } : p)),
+    );
+  }, []);
 
+  const handleReschedulePlusOneHour = async (post: PostSummary) => {
+    if (!session || !selectedThread) return;
+    setError(null);
+    try {
+      const baseMs = Math.max(Date.now(), new Date(post.visibleAt).getTime());
+      const nextIso = new Date(baseMs + 60 * 60_000).toISOString();
+      const updated = await reschedulePost(session.token, post.id, nextIso);
+      setPosts((current) =>
+        current.map((p) => (p.id === post.id ? { ...p, visibleAt: updated.visibleAt } : p)),
+      );
+    } catch (err) {
+      setError(formatFriendlyError(err));
+    }
+  };
+
+  const handleDeletePost = async (post: PostSummary) => {
+    if (!session) return;
+    setError(null);
+    try {
+      await deletePost(session.token, post.id);
+      setPosts((current) => {
+        const next = current.filter((p) => p.id !== post.id);
+        setPlayerIndex((idx) => {
+          if (idx === null) return null;
+          if (next.length === 0) return null;
+          return Math.min(idx, next.length - 1);
+        });
+        return next;
+      });
+      void refreshHome(session).catch(() => undefined);
+    } catch (err) {
+      setError(formatFriendlyError(err));
+    }
+  };
+
+  const openFirstUnwatched = () => {
+    if (!session) return;
+    const firstIdx = posts.findIndex((p) => isPostUnwatched(p, session.user.id));
+    if (firstIdx >= 0) setPlayerIndex(firstIdx);
+  };
+
+  // --- Booting ---
   if (booting) {
-    return <SafeAreaView style={styles.safe}><View style={styles.center}><ActivityIndicator /><Text>Opening Polo…</Text></View></SafeAreaView>;
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <ActivityIndicator size="large" color={colors.coral} />
+        <Text style={styles.bootText}>Opening Polo…</Text>
+      </View>
+    );
   }
 
+  // --- Offline / Retry (keeps session token intact!) ---
+  if (!session && offlineError) {
+    return (
+      <View
+        style={[
+          styles.screen,
+          styles.center,
+          { paddingTop: Math.max(insets.top, 24), paddingBottom: Math.max(insets.bottom, 24), paddingHorizontal: 28 },
+        ]}
+      >
+        <Text style={styles.offlineTitle}>Can&apos;t reach Polo</Text>
+        <Text style={styles.offlineBody}>{offlineError}</Text>
+        <Pressable onPress={() => void bootstrapSession()} style={styles.coralButton}>
+          <Text style={styles.coralButtonText}>Try again</Text>
+        </Pressable>
+        <Pressable onPress={() => void signOut()} style={styles.ghostButton}>
+          <Text style={styles.ghostButtonText}>Log out</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  // --- Auth Screen ---
   if (!session) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar style="auto" />
-        <ScrollView contentContainerStyle={styles.authContainer} keyboardShouldPersistTaps="handled">
-          <Text style={styles.eyebrow}>IMMICH POLO</Text>
-          <Text style={styles.title}>An ongoing conversation over your own media.</Text>
-          <Text style={styles.body}>Polo owns the conversation. Immich owns every canonical photo and video.</Text>
+      <View style={styles.screen}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.authContainer,
+            {
+              paddingTop: Math.max(insets.top, 32),
+              paddingBottom: Math.max(insets.bottom, 32),
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.brandBlock}>
+            <View style={styles.logoCircle}>
+              <Text style={styles.logoText}>P</Text>
+            </View>
+            <Text style={styles.authTitle}>Polo</Text>
+            <Text style={styles.authSubtitle}>
+              Share video and photo moments with your people.
+            </Text>
+          </View>
+
           <View style={styles.segment}>
-            {(["login", "register"] as const).map((mode) => (
-              <Pressable key={mode} onPress={() => { setAuthMode(mode); setError(null); }} style={[styles.segmentButton, authMode === mode && styles.segmentSelected]}>
-                <Text style={styles.buttonText}>{mode === "login" ? "Log in" : "Create account"}</Text>
-              </Pressable>
-            ))}
+            {(["login", "register"] as const).map((mode) => {
+              const active = authMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => {
+                    setAuthMode(mode);
+                    setError(null);
+                  }}
+                  style={[styles.segmentButton, active && styles.segmentSelected]}
+                >
+                  <Text style={[styles.segmentText, active && styles.segmentTextSelected]}>
+                    {mode === "login" ? "Log in" : "Create account"}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-          <View style={styles.card}>
-            {authMode === "register" && <TextInput value={displayName} onChangeText={setDisplayName} placeholder="Display name" autoCapitalize="words" style={styles.input} />}
-            <TextInput value={username} onChangeText={setUsername} placeholder="Username" autoCapitalize="none" autoCorrect={false} style={styles.input} />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={styles.input} />
-            {authMode === "register" && <TextInput value={registrationSecret} onChangeText={setRegistrationSecret} placeholder="Household registration secret" secureTextEntry style={styles.input} />}
-            {error && <Text style={styles.error}>{error}</Text>}
-            <Pressable disabled={busy} onPress={() => void submitAuth()} style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>{busy ? "Working…" : authMode === "login" ? "Log in" : "Create account"}</Text>
-            </Pressable>
-          </View>
-          <Text style={styles.note}>Server: {POLO_API_URL}</Text>
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
 
-  if (selectedThread) {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar style="auto" />
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <View style={styles.rowBetween}>
-            <Pressable onPress={() => { selectedThreadId.current = null; setSelectedThread(null); setPosts([]); setShowImmichPicker(false); }}><Text style={styles.link}>‹ Conversations</Text></Pressable>
-            <Pressable onPress={() => void refreshPosts(session, selectedThread.id).catch((err) => setError(errorMessage(err)))}><Text style={styles.link}>Refresh</Text></Pressable>
-          </View>
-          <Text style={styles.titleSmall}>{selectedThread.title ?? selectedThread.members.map((member) => member.displayName).join(" + ")}</Text>
-
-          {posts.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.cardTitle}>No polos yet</Text>
-              <Text style={styles.bodySmall}>Post something from Immich, your phone, or the camera.</Text>
-            </View>
-          ) : posts.map((post) => {
-            const asset = post.assets[0];
-            return (
-              <View key={post.id} style={styles.postCard}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{post.authorDisplayName}</Text>
-                  <Text style={styles.muted}>{post.status === "scheduled" ? `Scheduled ${new Date(post.visibleAt).toLocaleString()}` : new Date(post.publishedAt ?? post.createdAt).toLocaleString()}</Text>
-                </View>
-                {post.caption && <Text style={styles.bodySmall}>{post.caption}</Text>}
-                {asset?.mediaType === "video" && <AuthorizedVideo token={session.token} postId={post.id} postAssetId={asset.id} />}
-                {asset?.mediaType === "image" && <AuthorizedImage token={session.token} postId={post.id} postAssetId={asset.id} />}
-                {!asset && <Text style={styles.muted}>Media unavailable</Text>}
-              </View>
-            );
-          })}
-
-          {error && <Text style={styles.error}>{error}</Text>}
-
-          {!primaryConnection ? (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Connect Immich first</Text>
-              <Text style={styles.bodySmall}>Your API key is sent to Polo over HTTPS, encrypted server-side, and is never shared with conversation recipients.</Text>
-              <Pressable onPress={() => setShowConnectionForm(true)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Connect Immich</Text></Pressable>
-            </View>
-          ) : (
-            <View style={styles.composer}>
-              <Text style={styles.sectionTitle}>{reviewingHere ? "Review your Polo" : "Choose media"}</Text>
-              {compose.draft && !reviewingHere ? (
-                <View style={styles.section}>
-                  <Text>You have a saved draft for {compose.draft.destination}.</Text>
-                  <Pressable onPress={() => { const thread = threads.find((item) => item.id === compose.draft?.threadId); if (thread) void openThread(thread); }} style={styles.actionButton}><Text>Return to draft</Text></Pressable>
-                </View>
+          <View style={styles.authCard}>
+            {authMode === "register" && (
+              <TextInput
+                value={displayName}
+                onChangeText={setDisplayName}
+                placeholder="Display name"
+                placeholderTextColor={colors.subtle}
+                autoCapitalize="words"
+                style={styles.input}
+              />
+            )}
+            <TextInput
+              value={username}
+              onChangeText={setUsername}
+              placeholder="Username"
+              placeholderTextColor={colors.subtle}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.input}
+            />
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Password"
+              placeholderTextColor={colors.subtle}
+              secureTextEntry
+              style={styles.input}
+            />
+            {authMode === "register" && (
+              <TextInput
+                value={registrationSecret}
+                onChangeText={setRegistrationSecret}
+                placeholder="Household invite code"
+                placeholderTextColor={colors.subtle}
+                secureTextEntry
+                style={styles.input}
+              />
+            )}
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+            <Pressable
+              disabled={busy}
+              onPress={() => void submitAuth()}
+              style={[styles.coralButton, busy && styles.disabled]}
+            >
+              {busy ? (
+                <ActivityIndicator size="small" color={colors.white} />
               ) : (
-                <>
-                  {reviewingHere && compose.draft && (
-                    <>
-                      <Text>To: {compose.draft.destination}</Text>
-                      {compose.draft.media && <DraftPreview media={compose.draft.media} token={session.token} connectionId={compose.draft.connectionId} />}
-                      <TextInput editable={canChangeDraft} value={compose.draft.caption} onChangeText={(caption) => composer.edit({ caption })} maxLength={2000} placeholder="Caption (optional)" style={styles.input} />
-                      <TextInput editable={canChangeDraft} value={compose.draft.scheduleMinutes} onChangeText={(scheduleMinutes) => composer.edit({ scheduleMinutes })} placeholder="Schedule in minutes (blank = now)" keyboardType="numeric" style={styles.input} />
-                      {schedulePreview && <Text>Publish {schedulePreview} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</Text>}
-                    </>
-                  )}
-                  <Text style={styles.bodySmall}>{reviewingHere ? "Change media:" : "Choose an item to review. Nothing sends until you confirm."}</Text>
-                  <View style={styles.actionRow}>
-                    <Pressable disabled={busy || !canChangeDraft} onPress={() => void loadImmichPicker()} style={styles.actionButton}><Text style={styles.buttonText}>Immich</Text></Pressable>
-                    <Pressable disabled={busy || !canChangeDraft} onPress={() => void selectLocal("phone")} style={styles.actionButton}><Text style={styles.buttonText}>Phone</Text></Pressable>
-                    <Pressable disabled={busy || !canChangeDraft} onPress={() => void selectLocal("camera")} style={styles.actionButton}><Text style={styles.buttonText}>Record</Text></Pressable>
-                  </View>
-                  {reviewingHere && (
-                    <>
-                      <Text accessibilityLiveRegion="polite">{({ review: "Ready to review", checking: "Checking send…", uploading: `Uploading${uploadProgress === null ? "…" : ` ${Math.round(uploadProgress * 100)}%`}`, preparing: "Preparing your post…", sent: "Sent", failed: "Send failed. Your draft is kept." })[compose.phase]}</Text>
-                      {compose.error && <Text style={styles.error}>{compose.error.replaceAll("_", " ")}</Text>}
-                      <Pressable disabled={busy || sending || !compose.draft?.media} onPress={() => void confirmSend()} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{compose.attempt ? "Check & retry" : compose.draft?.scheduleMinutes.trim() ? "Schedule Polo" : "Send Polo"}</Text></Pressable>
-                      {compose.attempt ? (
-                        <Pressable disabled={sending} onPress={() => void confirmSend(true)} style={styles.actionButton}><Text>Check & discard draft</Text></Pressable>
-                      ) : (
-                        <View style={styles.actionRow}>
-                          <Pressable disabled={busy} onPress={() => composer.edit({ media: null })} style={styles.actionButton}><Text>Remove media</Text></Pressable>
-                          <Pressable disabled={busy} onPress={() => composer.cancel()} style={styles.actionButton}><Text>Cancel draft</Text></Pressable>
-                        </View>
-                      )}
-                      <Text style={styles.note}>Keep Polo open while uploading. If the connection drops, retry checks this same send before trying again.</Text>
-                    </>
-                  )}
-                  {compose.phase === "sent" && !compose.draft && <Text accessibilityLiveRegion="polite">Sent successfully.</Text>}
-                </>
+                <Text style={styles.coralButtonText}>
+                  {authMode === "login" ? "Log in" : "Create account"}
+                </Text>
               )}
-            </View>
-          )}
-
-          {showImmichPicker && primaryConnection && (
-            <View style={styles.section}>
-              <View style={styles.rowBetween}><Text style={styles.sectionTitle}>Your Immich library</Text><Pressable onPress={() => setShowImmichPicker(false)}><Text style={styles.link}>Close</Text></Pressable></View>
-              <View style={styles.assetGrid}>
-                {immichAssets.map((asset) => (
-                  <Pressable key={asset.id} disabled={busy || !canChangeDraft} onPress={() => selectExisting(asset)} style={styles.assetCard}>
-                    <Image
-                      source={{ uri: pickerThumbnailUrl(primaryConnection.id, asset.id), headers: bearerHeaders(session.token) }}
-                      style={styles.assetImage}
-                      resizeMode="cover"
-                    />
-                    <Text style={styles.muted}>{asset.type}{asset.capturedAt ? ` · ${new Date(asset.capturedAt).toLocaleDateString()}` : ""}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              {immichNextCursor && <Pressable disabled={busy} onPress={() => void loadImmichPicker(immichNextCursor)} style={styles.actionButton}><Text style={styles.buttonText}>Load more</Text></Pressable>}
-            </View>
-          )}
-
-          {showConnectionForm && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Connect Immich</Text>
-              <TextInput value={immichUrl} onChangeText={setImmichUrl} placeholder="Immich server URL" autoCapitalize="none" autoCorrect={false} style={styles.input} />
-              <TextInput value={immichApiKey} onChangeText={setImmichApiKey} placeholder="Permission-scoped API key" secureTextEntry autoCapitalize="none" autoCorrect={false} style={styles.input} />
-              <Pressable disabled={busy || !immichUrl.trim() || !immichApiKey.trim()} onPress={() => void connectImmich()} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Verify & save</Text></Pressable>
-              <Pressable onPress={() => setShowConnectionForm(false)}><Text style={styles.link}>Cancel</Text></Pressable>
-            </View>
-          )}
+            </Pressable>
+          </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     );
   }
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar style="auto" />
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <View style={styles.rowBetween}>
-          <View><Text style={styles.eyebrow}>IMMICH POLO</Text><Text style={styles.titleSmall}>Hi, {session.user.displayName}</Text></View>
-          <Pressable onPress={() => void signOut()}><Text style={styles.link}>Log out</Text></Pressable>
-        </View>
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        <View style={styles.section}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.sectionTitle}>Immich</Text>
-            {primaryConnection && <Text style={styles.muted}>v{primaryConnection.serverVersion}</Text>}
+  // --- Thread Screen ---
+  if (selectedThread) {
+    const title = threadDisplayName(selectedThread, session.user.id);
+    return (
+      <View style={styles.screen}>
+        {/* Sticky Thread Header */}
+        <View style={[styles.threadHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+          <Pressable accessibilityLabel="Back to Inbox" onPress={leaveThread} style={styles.backButton}>
+            <Text style={styles.backText}>‹</Text>
+          </Pressable>
+          <View style={styles.threadHeaderCenter}>
+            <Text style={styles.threadTitle} numberOfLines={1}>
+              {title}
+            </Text>
           </View>
-          {primaryConnection ? (
-            <View style={styles.threadCard}>
-              <Text style={styles.cardTitle}>Connected</Text>
-              <Text style={styles.muted}>{primaryConnection.baseUrl}</Text>
+          {unwatchedPosts.length > 0 ? (
+            <Pressable onPress={openFirstUnwatched} style={styles.watchUnwatchedPill}>
+              <Text style={styles.watchUnwatchedText}>Watch Unwatched ({unwatchedPosts.length})</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.headerSpacer} />
+          )}
+        </View>
+
+        {error ? (
+          <View style={styles.inlineBannerError}>
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : null}
+
+        {/* Virtualized Feed */}
+        <FlatList
+          data={posts}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.feedContent}
+          renderItem={({ item, index }) => (
+            <PostBubble
+              post={item}
+              myUserId={session.user.id}
+              token={session.token}
+              onPress={() => setPlayerIndex(index)}
+              onReschedulePlusOneHour={handleReschedulePlusOneHour}
+              onDeleteScheduled={handleDeletePost}
+            />
+          )}
+          ListEmptyComponent={
+            loadingPosts ? (
+              <View style={styles.emptyFeed}>
+                <ActivityIndicator color={colors.muted} />
+              </View>
+            ) : (
+              <View style={styles.emptyFeed}>
+                <Text style={styles.emptyTitle}>Say hello with a Polo</Text>
+                <Text style={styles.emptySubtitle}>
+                  Record a quick video or pick a moment from Immich.
+                </Text>
+              </View>
+            )
+          }
+        />
+
+        {/* Saved Draft Resume Pill */}
+        {compose.draft && reviewingHere && !composeModalVisible && (
+          <Pressable onPress={() => setComposeModalVisible(true)} style={styles.resumeDraftBar}>
+            <Text style={styles.resumeDraftText}>
+              {compose.attempt ? "Send paused — tap to retry draft" : "Draft ready — tap to continue"}
+            </Text>
+          </Pressable>
+        )}
+
+        {/* Pinned Marco Polo Bottom Action Bar */}
+        <View
+          style={[
+            styles.bottomBar,
+            { paddingBottom: Math.max(insets.bottom, 12) },
+          ]}
+        >
+          <Pressable
+            disabled={busy || !canChangeDraft}
+            onPress={() => void loadImmichPicker("all")}
+            style={[styles.barSideButton, styles.immichButton, (busy || !canChangeDraft) && styles.disabled]}
+          >
+            <Text style={styles.immichButtonText}>Immich</Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityLabel="Record Polo"
+            disabled={busy || !canChangeDraft}
+            onPress={() => void selectLocal("camera")}
+            style={[styles.recordButton, (busy || !canChangeDraft) && styles.disabled]}
+          >
+            <View style={styles.recordDot} />
+            <Text style={styles.recordButtonText}>Record</Text>
+          </Pressable>
+
+          <Pressable
+            disabled={busy || !canChangeDraft}
+            onPress={() => void selectLocal("phone")}
+            style={[styles.barSideButton, styles.phoneButton, (busy || !canChangeDraft) && styles.disabled]}
+          >
+            <Text style={styles.phoneButtonText}>Phone</Text>
+          </Pressable>
+        </View>
+
+        {/* Modals */}
+        <MediaPlayerModal
+          visible={playerIndex !== null}
+          posts={posts}
+          activeIndex={playerIndex ?? 0}
+          myUserId={session.user.id}
+          token={session.token}
+          onChangeIndex={(nextIdx) => setPlayerIndex(nextIdx)}
+          onClose={() => setPlayerIndex(null)}
+          onDeletePost={handleDeletePost}
+          onViewUpdated={handleViewUpdated}
+        />
+
+        {primaryConnection && (
+          <ImmichPickerModal
+            visible={showImmichPicker}
+            connectionId={primaryConnection.id}
+            token={session.token}
+            assets={immichAssets}
+            filter={immichFilter}
+            loading={immichLoading}
+            nextCursor={immichNextCursor}
+            error={immichError}
+            onChangeFilter={(nextFilter) => void loadImmichPicker(nextFilter)}
+            onLoadMore={() => {
+              if (immichNextCursor) void loadImmichPicker(immichFilter, immichNextCursor);
+            }}
+            onSelect={selectExisting}
+            onClose={() => setShowImmichPicker(false)}
+          />
+        )}
+
+        <ComposeModal
+          visible={composeModalVisible && Boolean(compose.draft)}
+          compose={compose}
+          token={session.token}
+          sending={sending}
+          canChangeDraft={canChangeDraft}
+          uploadProgress={uploadProgress}
+          onEditCaption={(caption) => composer.edit({ caption })}
+          onEditScheduleMinutes={(scheduleMinutes) => composer.edit({ scheduleMinutes })}
+          onConfirmSend={() => void confirmSend(false)}
+          onDiscardFailed={() => void confirmSend(true)}
+          onCancelDraft={() => {
+            composer.cancel();
+            setComposeModalVisible(false);
+          }}
+          onClose={() => setComposeModalVisible(false)}
+        />
+
+        <SettingsModal
+          visible={showSettings}
+          user={session.user}
+          connection={primaryConnection}
+          defaultImmichUrl={DEFAULT_IMMICH_URL}
+          busy={busy}
+          error={settingsError}
+          onConnectImmich={connectImmich}
+          onSignOut={() => void signOut()}
+          onClose={() => {
+            setShowSettings(false);
+            setSettingsError(null);
+          }}
+        />
+      </View>
+    );
+  }
+
+  // --- Inbox Screen ---
+  return (
+    <View style={styles.screen}>
+      {/* Header */}
+      <View style={[styles.inboxHeader, { paddingTop: Math.max(insets.top, 14) }]}>
+        <Text style={styles.inboxTitle}>Polo</Text>
+        <Pressable
+          accessibilityLabel="Open Settings"
+          onPress={() => {
+            setSettingsError(null);
+            setShowSettings(true);
+          }}
+          style={styles.settingsButton}
+        >
+          <Avatar name={session.user.displayName} seed={session.user.id} size={36} />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.inboxContent,
+          { paddingBottom: Math.max(insets.bottom, 24) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {!primaryConnection && (
+          <Pressable
+            onPress={() => {
+              setSettingsError(null);
+              setShowSettings(true);
+            }}
+            style={styles.connectBanner}
+          >
+            <Text style={styles.connectBannerText}>
+              Connect Immich in Settings to send Polos →
+            </Text>
+          </Pressable>
+        )}
+
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+        {/* People Strip */}
+        {otherUsers.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>People</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.peopleStrip}
+            >
+              {otherUsers.map((person) => (
+                <Pressable
+                  key={person.id}
+                  disabled={busy}
+                  onPress={() => void startOrOpenDirectThread(person)}
+                  style={styles.personItem}
+                >
+                  <Avatar name={person.displayName} seed={person.id} size={54} />
+                  <Text style={styles.personName} numberOfLines={1}>
+                    {firstName(person.displayName)}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Conversations List */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Conversations</Text>
+          {threads.length === 0 ? (
+            <View style={styles.emptyInboxCard}>
+              <Text style={styles.emptyTitle}>No conversations yet</Text>
+              <Text style={styles.emptySubtitle}>
+                {otherUsers.length > 0
+                  ? "Tap someone above to send your first Polo."
+                  : "Invite someone to Polo to start chatting."}
+              </Text>
             </View>
           ) : (
-            <Pressable onPress={() => setShowConnectionForm((value) => !value)} style={styles.threadCard}>
-              <Text style={styles.cardTitle}>Connect your Immich library</Text>
-              <Text style={styles.muted}>Required before posting media.</Text>
-            </Pressable>
-          )}
-          {showConnectionForm && (
-            <View style={styles.card}>
-              <TextInput value={immichUrl} onChangeText={setImmichUrl} placeholder="Immich server URL" autoCapitalize="none" autoCorrect={false} style={styles.input} />
-              <TextInput value={immichApiKey} onChangeText={setImmichApiKey} placeholder="Permission-scoped API key" secureTextEntry autoCapitalize="none" autoCorrect={false} style={styles.input} />
-              <Pressable disabled={busy || !immichUrl.trim() || !immichApiKey.trim()} onPress={() => void connectImmich()} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Verify & save</Text></Pressable>
+            <View style={styles.threadList}>
+              {threads.map((thread) => {
+                const name = threadDisplayName(thread, session.user.id);
+                const unreadCount = thread.unreadCount ?? 0;
+                const hasUnread = unreadCount > 0;
+                return (
+                  <Pressable
+                    key={thread.id}
+                    onPress={() => void openThread(thread)}
+                    style={styles.threadRow}
+                  >
+                    <Avatar name={name} seed={thread.id} size={48} unread={hasUnread} />
+                    <View style={styles.threadRowBody}>
+                      <Text style={styles.threadRowName} numberOfLines={1}>
+                        {name}
+                      </Text>
+                      <Text
+                        style={[styles.threadRowPreview, hasUnread && styles.threadRowPreviewUnread]}
+                        numberOfLines={1}
+                      >
+                        {lastPostPreview(thread)}
+                      </Text>
+                    </View>
+                    {hasUnread && (
+                      <View style={styles.unreadPill}>
+                        <Text style={styles.unreadPillText}>{unreadCount}</Text>
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              })}
             </View>
           )}
         </View>
-
-        <View style={styles.section}>
-          <View style={styles.rowBetween}><Text style={styles.sectionTitle}>Conversations</Text><Pressable onPress={() => void refreshHome(session)}><Text style={styles.link}>Refresh</Text></Pressable></View>
-          {threads.length === 0 ? <Text style={styles.muted}>No conversations yet.</Text> : threads.map((thread) => (
-            <Pressable key={thread.id} onPress={() => void openThread(thread)} style={styles.threadCard}>
-              <Text style={styles.cardTitle}>{thread.title ?? (thread.members.filter((member) => member.id !== session.user.id).map((member) => member.displayName).join(", ") || "Just me")}</Text>
-              <Text style={styles.muted}>{thread.members.length} member{thread.members.length === 1 ? "" : "s"}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Start a conversation</Text>
-          {otherUsers.length === 0 ? <Text style={styles.muted}>Create another Polo account to start a conversation.</Text> : otherUsers.map((user) => (
-            <Pressable disabled={busy} key={user.id} onPress={() => void startThread(user)} style={styles.threadCard}>
-              <Text style={styles.cardTitle}>{user.displayName}</Text><Text style={styles.muted}>@{user.username}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Text style={styles.note}>Native Android uses protected token storage. Universal SSO is not required for Polo API access.</Text>
       </ScrollView>
-    </SafeAreaView>
+
+      <SettingsModal
+        visible={showSettings}
+        user={session.user}
+        connection={primaryConnection}
+        defaultImmichUrl={DEFAULT_IMMICH_URL}
+        busy={busy}
+        error={settingsError}
+        onConnectImmich={connectImmich}
+        onSignOut={() => void signOut()}
+        onClose={() => {
+          setShowSettings(false);
+          setSettingsError(null);
+        }}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  authContainer: { flexGrow: 1, padding: 28, justifyContent: "center", gap: 18, maxWidth: 720, width: "100%", alignSelf: "center" },
-  container: { padding: 24, gap: 20, maxWidth: 760, width: "100%", alignSelf: "center" },
-  eyebrow: { fontSize: 12, fontWeight: "800", letterSpacing: 2 },
-  title: { fontSize: 36, lineHeight: 42, fontWeight: "800" },
-  titleSmall: { fontSize: 28, lineHeight: 34, fontWeight: "800" },
-  body: { fontSize: 18, lineHeight: 27, opacity: 0.78 },
-  bodySmall: { fontSize: 15, lineHeight: 22, opacity: 0.82 },
-  card: { borderWidth: 1, borderRadius: 18, padding: 18, gap: 12 },
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
-  segment: { flexDirection: "row", gap: 8 },
-  segmentButton: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10 },
-  segmentSelected: { borderWidth: 2 },
-  buttonText: { fontWeight: "700" },
-  primaryButton: { borderWidth: 2, borderRadius: 14, padding: 14, alignItems: "center" },
-  primaryButtonText: { fontWeight: "800", fontSize: 16 },
-  error: { fontSize: 14, fontWeight: "700" },
-  note: { fontSize: 13, lineHeight: 19, opacity: 0.6 },
-  muted: { fontSize: 13, opacity: 0.62 },
-  link: { fontWeight: "700", textDecorationLine: "underline" },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  section: { gap: 10 },
-  sectionTitle: { fontSize: 19, fontWeight: "800" },
-  threadCard: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 4 },
-  emptyCard: { borderWidth: 1, borderRadius: 18, padding: 20, gap: 8 },
-  postCard: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 9 },
-  cardTitle: { fontSize: 16, fontWeight: "800" },
-  composer: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 12 },
-  actionRow: { flexDirection: "row", gap: 8 },
-  actionButton: { flex: 1, borderWidth: 1, borderRadius: 12, padding: 12, alignItems: "center" },
-  assetGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  assetCard: { width: "48%", borderWidth: 1, borderRadius: 14, overflow: "hidden", paddingBottom: 8, gap: 6 },
-  assetImage: { width: "100%", aspectRatio: 1 },
+  screen: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
+  center: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+  },
+  bootText: {
+    color: colors.muted,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  offlineTitle: {
+    color: colors.text,
+    fontSize: 22,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  offlineBody: {
+    color: colors.muted,
+    fontSize: 15,
+    textAlign: "center",
+    lineHeight: 22,
+    maxWidth: 320,
+  },
+  authContainer: {
+    flexGrow: 1,
+    paddingHorizontal: 24,
+    justifyContent: "center",
+    gap: 20,
+    maxWidth: 460,
+    width: "100%",
+    alignSelf: "center",
+  },
+  brandBlock: {
+    alignItems: "center",
+    gap: 10,
+  },
+  logoCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.coral,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  logoText: {
+    color: colors.white,
+    fontSize: 32,
+    fontWeight: "900",
+  },
+  authTitle: {
+    color: colors.text,
+    fontSize: 32,
+    fontWeight: "900",
+    letterSpacing: -0.5,
+  },
+  authSubtitle: {
+    color: colors.muted,
+    fontSize: 16,
+    textAlign: "center",
+    lineHeight: 23,
+  },
+  segment: {
+    flexDirection: "row",
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
+  },
+  segmentButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  segmentSelected: {
+    backgroundColor: colors.elevated,
+  },
+  segmentText: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  segmentTextSelected: {
+    color: colors.text,
+  },
+  authCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  input: {
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    color: colors.text,
+    fontSize: 16,
+  },
+  coralButton: {
+    backgroundColor: colors.coral,
+    borderRadius: 14,
+    paddingVertical: 15,
+    paddingHorizontal: 24,
+    alignItems: "center",
+    minWidth: 160,
+  },
+  coralButtonText: {
+    color: colors.white,
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  ghostButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+  },
+  ghostButtonText: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  disabled: {
+    opacity: 0.45,
+  },
+
+  // --- Inbox ---
+  inboxHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: colors.bg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+  },
+  inboxTitle: {
+    color: colors.text,
+    fontSize: 28,
+    fontWeight: "900",
+    letterSpacing: -0.5,
+  },
+  settingsButton: {
+    borderRadius: 999,
+  },
+  inboxContent: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 20,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  connectBanner: {
+    backgroundColor: colors.immichBlueBg,
+    borderWidth: 1,
+    borderColor: "rgba(56, 189, 248, 0.35)",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  connectBannerText: {
+    color: colors.immichBlue,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  section: {
+    gap: 10,
+  },
+  sectionLabel: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.9,
+    paddingHorizontal: 4,
+  },
+  peopleStrip: {
+    gap: 14,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  personItem: {
+    alignItems: "center",
+    gap: 6,
+    width: 64,
+  },
+  personName: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  threadList: {
+    gap: 8,
+  },
+  threadRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  threadRowBody: {
+    flex: 1,
+    gap: 3,
+  },
+  threadRowName: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  threadRowPreview: {
+    color: colors.muted,
+    fontSize: 14,
+  },
+  threadRowPreviewUnread: {
+    color: colors.text,
+    fontWeight: "600",
+  },
+  unreadPill: {
+    backgroundColor: colors.emerald,
+    minWidth: 26,
+    height: 26,
+    borderRadius: 13,
+    paddingHorizontal: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadPillText: {
+    color: colors.bg,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+  emptyInboxCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    padding: 24,
+    alignItems: "center",
+    gap: 6,
+  },
+
+  // --- Thread ---
+  threadHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    gap: 8,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  backText: {
+    color: colors.text,
+    fontSize: 30,
+    lineHeight: 32,
+    fontWeight: "600",
+  },
+  threadHeaderCenter: {
+    flex: 1,
+  },
+  threadTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  headerSpacer: {
+    width: 12,
+  },
+  watchUnwatchedPill: {
+    backgroundColor: colors.emerald,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  watchUnwatchedText: {
+    color: colors.bg,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  inlineBannerError: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: colors.dangerBg,
+  },
+  feedContent: {
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 16,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+    flexGrow: 1,
+  },
+  emptyFeed: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 64,
+    gap: 6,
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  emptySubtitle: {
+    color: colors.muted,
+    fontSize: 14,
+    textAlign: "center",
+    maxWidth: 280,
+    lineHeight: 20,
+  },
+  resumeDraftBar: {
+    backgroundColor: colors.amberBg,
+    borderTopWidth: 1,
+    borderTopColor: colors.amber,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    alignItems: "center",
+  },
+  resumeDraftText: {
+    color: colors.amber,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  bottomBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  barSideButton: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  immichButton: {
+    backgroundColor: colors.immichBlueBg,
+    borderWidth: 1,
+    borderColor: "rgba(56, 189, 248, 0.35)",
+  },
+  immichButtonText: {
+    color: colors.immichBlue,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  recordButton: {
+    flex: 1.35,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: colors.coral,
+    paddingVertical: 14,
+    borderRadius: 999,
+  },
+  recordDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.white,
+  },
+  recordButtonText: {
+    color: colors.white,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  phoneButton: {
+    backgroundColor: colors.elevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  phoneButtonText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "700",
+  },
 });

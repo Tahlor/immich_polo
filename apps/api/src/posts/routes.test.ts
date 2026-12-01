@@ -79,4 +79,43 @@ describe("post scheduling/deletion/view routes", () => {
     expect(deleted.statusCode).toBe(204);
     expect(sqlite.prepare("SELECT id FROM posts WHERE id='scheduled1'").get()).toBeUndefined();
   });
+
+  it("denies PATCH /posts/:postId/schedule and DELETE /posts/:postId for a removed thread member", async () => {
+    const built = buildApp({ databasePath: ":memory:", registrationSecret });
+    app = built.app;
+    sqlite = built.database.sqlite;
+    const alice = await register("alice");
+    const bob = await register("bob");
+    const threadId = await createThread(alice.token, [bob.user.id]);
+    const connectionId = seedConnection(alice.user.id);
+    seedPost({
+      id: "scheduled-removed",
+      threadId,
+      authorId: alice.user.id,
+      connectionId,
+      status: "scheduled",
+      visibleAt: Date.now() + 60_000,
+    });
+
+    // Remove author alice from thread_members
+    sqlite.prepare("DELETE FROM thread_members WHERE thread_id = ? AND user_id = ?").run(threadId, alice.user.id);
+
+    const patchRes = await app.inject({
+      method: "PATCH",
+      url: "/posts/scheduled-removed/schedule",
+      headers: { authorization: `Bearer ${alice.token}` },
+      payload: { visibleAt: new Date(Date.now() + 180_000).toISOString() },
+    });
+    expect(patchRes.statusCode).toBe(403);
+    expect(patchRes.json()).toEqual({ error: "not_thread_member" });
+
+    const deleteRes = await app.inject({
+      method: "DELETE",
+      url: "/posts/scheduled-removed",
+      headers: { authorization: `Bearer ${alice.token}` },
+    });
+    expect(deleteRes.statusCode).toBe(403);
+    expect(deleteRes.json()).toEqual({ error: "not_thread_member" });
+    expect(sqlite.prepare("SELECT id FROM posts WHERE id='scheduled-removed'").get()).toBeDefined();
+  });
 });

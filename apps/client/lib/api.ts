@@ -6,11 +6,30 @@ export interface PublicUser {
   username: string;
 }
 
+export type PoloUser = PublicUser;
+
+export interface ThreadLastPost {
+  id: string;
+  authorId: string;
+  authorDisplayName: string;
+  mediaType: "image" | "video" | null;
+  caption: string | null;
+  publishedAt: string;
+}
+
 export interface ThreadSummary {
   id: string;
   title: string | null;
   createdAt: string;
   members: PublicUser[];
+  unreadCount?: number;
+  lastPost?: ThreadLastPost | null;
+}
+
+export interface PostViewSummary {
+  firstSeenAt: string;
+  watchedAt: string | null;
+  playbackPositionMs: number | null;
 }
 
 export interface PostSummary {
@@ -22,6 +41,7 @@ export interface PostSummary {
   createdAt: string;
   visibleAt: string;
   publishedAt: string | null;
+  myView?: PostViewSummary | null;
   assets: Array<{
     id: string;
     position: number;
@@ -32,6 +52,8 @@ export interface PostSummary {
     capturedAt: string | null;
   }>;
 }
+
+export type ThreadPost = PostSummary;
 
 export interface ImmichConnection {
   id: string;
@@ -254,12 +276,28 @@ export async function cancelSend(token: string, threadId: string, sendId: string
   }
 }
 
+export async function reschedulePost(
+  token: string,
+  postId: string,
+  visibleAt: string,
+): Promise<{ postId: string; status: "scheduled"; visibleAt: string }> {
+  return requestJson(
+    `/posts/${encodeURIComponent(postId)}/schedule`,
+    { method: "PATCH", body: JSON.stringify({ visibleAt }) },
+    token,
+  );
+}
+
+export async function deletePost(token: string, postId: string): Promise<void> {
+  await requestJson<void>(`/posts/${encodeURIComponent(postId)}`, { method: "DELETE" }, token);
+}
+
 export async function updatePostView(
   token: string,
   postId: string,
   playbackPositionMs?: number,
-): Promise<void> {
-  await requestJson(
+): Promise<PostViewSummary & { postId: string }> {
+  return requestJson(
     `/posts/${encodeURIComponent(postId)}/view`,
     { method: "PUT", body: JSON.stringify(playbackPositionMs === undefined ? {} : { playbackPositionMs }) },
     token,
