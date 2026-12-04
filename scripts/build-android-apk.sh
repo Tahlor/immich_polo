@@ -47,6 +47,8 @@ EOF
   chmod 700 "$aapt2_override"
   gradle_args+=("-Pandroid.aapt2FromMavenOverride=$aapt2_override")
   export QEMU_LD_PREFIX="$qemu_sysroot"
+  # React Native's Gradle plugin does not auto-detect %OS-BIN% on aarch64 Linux; point directly to linux64-bin (run via QEMU).
+  sed -i 's|%OS-BIN%|linux64-bin|g' "$android_dir/app/build.gradle"
 fi
 
 # Build standalone APK with embedded JS bundle (release build signed with debug keystore by Expo template)

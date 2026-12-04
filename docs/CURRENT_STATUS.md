@@ -6,7 +6,7 @@ This document is the shortest authoritative answer to “what is implemented, wh
 
 ## Bottom line
 
-**Source checks, Marco Polo MVP UX/API overhaul, Playwright two-user E2E (mock Immich v3), and Archimedes API + Web client deployment: VERIFIED. Real Archimedes Immich v3.4.2 contract (`#11–#13`) and standalone Android APK (`#20`/`#14`): BLOCKED / IN PROGRESS.**
+**Source checks, Marco Polo MVP UX/API overhaul, Playwright two-user E2E (mock Immich v3), Archimedes API + Web client deployment, and standalone Android APK build/publish (`#20`): VERIFIED. Real Archimedes Immich v3.4.2 contract (`#11–#13`) and physical-device two-phone loop (`#14`/`#19`): BLOCKED / PENDING SCOPED IMMICH API KEY & PHYSICAL DEVICE TEST.**
 
 Latest verified local baseline (2026-12-01):
 - `npm run check` passes across all 4 workspaces (`@immich-polo/domain` 6 tests, `@immich-polo/immich-client` 4 tests, `@immich-polo/api` 30 tests, `@immich-polo/client` 18 tests + Expo web export).
@@ -15,7 +15,7 @@ Latest verified local baseline (2026-12-01):
   - `immich-polo.service` is active on `127.0.0.1:13060`; `/health` and `/ready` return `200`.
   - Static Expo web client is now served at `https://polo.taylorarchibald.com/` (`/var/www/immich-polo/web/`) alongside the proxied API routes.
   - Local Immich at `http://127.0.0.1:2283` reports `v3.4.2` (`ping: pong`). Production API still runs `IMMICH_PROVIDER=unverified` pending a scoped Immich API key to execute `#11–#13`.
-- **Android APK (`#20`):** `scripts/build-android-apk.sh`, app icon (`apps/client/assets/icon.png`), and in-app `release.json` auto-update checks (`apps/client/lib/updates.ts`) are implemented. Local ARM64 Gradle build ran `expo prebuild` and 123 Gradle tasks, then hit a host sysroot gap: NDK 27 x86_64 `clang` requires `libz.so.1` in `/home/ubuntu/.x86_64-sysroot`.
+- **Android APK (`#20`):** Built standalone universal release APK `immich-polo-0.1.0.apk` (`versionName: 0.1.0`, `versionCode: 1`, `sizeBytes: 101791151`, `sha256: 41ed932dadb8d6589707ed58e230da023cc9e201ccdcf5475d1af0fffcf2f26d`) via `scripts/build-android-apk.sh` (ARM64 QEMU `aapt2` + `QEMU_LD_PREFIX` NDK sysroot + `linux64-bin/hermesc`), with app icon (`apps/client/assets/icon.png`) and in-app `release.json` auto-update checks (`apps/client/lib/updates.ts`). Published to `/home/ubuntu/phone_share/apks/immich_polo/` (`https://taylorarchibald.com/apk_downloads/`) and `/srv/opaque-shares/6524483ea6dcbf7a346ee6f1bb94f500dc59769e20392e7f/immich_polo/` (verified `HTTP/2 200` on `release.json` and `immich-polo-latest.apk`). Physical-device install/acceptance (`#14`/`#19`) remains pending.
 
 ### Historical 2026-10-04 baseline (retained for traceability)
 
