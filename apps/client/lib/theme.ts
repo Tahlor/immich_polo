@@ -1,7 +1,9 @@
 import type { PostSummary, ThreadSummary } from "./api";
 import { PoloApiError } from "./api";
 
-export const APP_VERSION_LABEL = "v0.1.0 (build 1)";
+export const APP_VERSION_NAME = "0.1.0";
+export const APP_VERSION_CODE = 1;
+export const APP_VERSION_LABEL = `v${APP_VERSION_NAME} (build ${APP_VERSION_CODE})`;
 
 export const colors = {
   bg: "#0B1120",

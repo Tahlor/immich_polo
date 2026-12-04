@@ -26,7 +26,12 @@ The [household MVP audit/finish plan](MVP_FINISH_PLAN.md) adds the user-facing r
 - post-scoped image/video proxy, recipient authorization, HTTP Range forwarding for video.
 - durable scheduler, idempotent notification outbox, author reschedule/delete, watch/resume state.
 - Android client paths for Immich setup, existing picker, phone gallery, camera video recording, image/video rendering, seeking/watch updates, captions, and simple scheduling.
-- stable Android package identity and EAS preview APK profile.
+- **2026-12-01 Marco Polo UX & API pass:**
+  - `GET /threads` returns `unreadCount` + `lastPost` summary sorted by latest visible activity; `POST /threads` reuses existing untitled 1:1 threads.
+  - `GET /threads/:threadId/posts` sorts by publication time and returns current-user `myView` (`firstSeenAt`, `watchedAt`, `playbackPositionMs`).
+  - `PATCH /posts/:postId/schedule` and `DELETE /posts/:postId` enforce current thread membership.
+  - Client refactored into dark Marco Polo UI: faces-first Inbox with unread badges, virtualized thumbnail-first Thread feed, single active `MediaPlayerModal` (`1x/1.5x/2x` speed, resume, `Next Unwatched →`, delete confirmation), `ImmichPickerModal` (`All/Videos/Photos`), `ComposeModal` (one-tap schedule presets), `SettingsModal` (visible version + Check for Updates), web+native authenticated media, 401-only session clearing, Android `BackHandler`, safe-area insets, and static Expo web deployment at `https://polo.taylorarchibald.com/`.
+- stable Android package identity, app icon, in-app `release.json` auto-update checks, local ARM64 build script (`scripts/build-android-apk.sh`), and EAS preview APK profile.
 - Archimedes systemd/nginx/env/SQLite backup/restore templates.
 
 ## Code-present is not UX-complete

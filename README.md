@@ -41,11 +41,10 @@ Code existence is not runtime proof. Real Immich behavior is still gated by [#11
 
 ## Primary deployment
 
-The API is deployed at **https://polo.taylorarchibald.com** as of 2026-10-04.
-Local/public health, bearer auth, SQLite persistence, crash recovery, and
-backup/restore were exercised on Archimedes. Media remains fail-closed pending
-#11–#13; the deployed API is not a verified photo/video product yet. The web
-client is not served there. Exact SHA and runtime evidence belong to #18;
+The API and Expo web client are deployed at **https://polo.taylorarchibald.com** (updated 2026-12-01).
+Local/public health, bearer auth, SQLite persistence, crash recovery,
+backup/restore, and the static Expo web UI (`/var/www/immich-polo/web/`) are live on Archimedes. Real Immich media remains fail-closed (`IMMICH_PROVIDER=unverified`) pending
+a scoped Immich API key to execute #11–#13 against local Immich `v3.4.2` (`http://127.0.0.1:2283`). Exact SHA and runtime evidence belong to #18 and `docs/CURRENT_STATUS.md`;
 operator commands are in [`deploy/archimedes/README.md`](deploy/archimedes/README.md).
 
 For this installation, Polo belongs on **Archimedes**, beside the Immich server:

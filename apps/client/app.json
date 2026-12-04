@@ -3,9 +3,11 @@
     "name": "Immich Polo",
     "slug": "immich-polo",
     "version": "0.1.0",
+    "icon": "./assets/icon.png",
     "scheme": "immichpolo",
     "orientation": "portrait",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B1120",
     "plugins": [
       "expo-router",
       "expo-secure-store",
@@ -20,7 +22,12 @@
     ],
     "android": {
       "package": "com.taylorarchibald.immichpolo",
-      "versionCode": 1
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0B1120"
+      },
+      "permissions": ["REQUEST_INSTALL_PACKAGES"]
     },
     "ios": {
       "bundleIdentifier": "com.taylorarchibald.immichpolo"

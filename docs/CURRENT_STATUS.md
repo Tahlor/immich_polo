@@ -1,12 +1,23 @@
 # Current status
 
-Snapshot date: **2026-10-04**.
+Snapshot date: **2026-12-01**.
 
 This document is the shortest authoritative answer to “what is implemented, what is verified, and what is actually deployed?” It should be updated whenever runtime evidence materially changes.
 
 ## Bottom line
 
-**Source checks and API infrastructure: VERIFIED. Real-media/device acceptance: BLOCKED / NOT VERIFIED.**
+**Source checks, Marco Polo MVP UX/API overhaul, Playwright two-user E2E (mock Immich v3), and Archimedes API + Web client deployment: VERIFIED. Real Archimedes Immich v3.4.2 contract (`#11–#13`) and standalone Android APK (`#20`/`#14`): BLOCKED / IN PROGRESS.**
+
+Latest verified local baseline (2026-12-01):
+- `npm run check` passes across all 4 workspaces (`@immich-polo/domain` 6 tests, `@immich-polo/immich-client` 4 tests, `@immich-polo/api` 30 tests, `@immich-polo/client` 18 tests + Expo web export).
+- Automated two-user Playwright E2E test passed against the compiled Fastify API (`IMMICH_PROVIDER=official-v3`) + local mock Immich v3 server + Expo web client (`390×844` mobile viewport, zero uncaught page errors): verified registration, Settings (`v0.1.0 (build 1)`), Immich connect, 1:1 thread dedupe, photo/video filter & sending, `+1 hr` scheduling + recipient invisibility, unread badge & `Watch Unwatched (N)` queue, authenticated web blob media, `1x/1.5x/2x` playback speed cycling, watched decrement, and inline-confirmed delete.
+- **Archimedes live deployment (`https://polo.taylorarchibald.com`):**
+  - `immich-polo.service` is active on `127.0.0.1:13060`; `/health` and `/ready` return `200`.
+  - Static Expo web client is now served at `https://polo.taylorarchibald.com/` (`/var/www/immich-polo/web/`) alongside the proxied API routes.
+  - Local Immich at `http://127.0.0.1:2283` reports `v3.4.2` (`ping: pong`). Production API still runs `IMMICH_PROVIDER=unverified` pending a scoped Immich API key to execute `#11–#13`.
+- **Android APK (`#20`):** `scripts/build-android-apk.sh`, app icon (`apps/client/assets/icon.png`), and in-app `release.json` auto-update checks (`apps/client/lib/updates.ts`) are implemented. Local ARM64 Gradle build ran `expo prebuild` and 123 Gradle tasks, then hit a host sysroot gap: NDK 27 x86_64 `clang` requires `libz.so.1` in `/home/ubuntu/.x86_64-sysroot`.
+
+### Historical 2026-10-04 baseline (retained for traceability)
 
 Implementation CI baseline: **`90fee145de14186c7f80dfef047f4024156df7df`** (`ci: use reproducible npm installs`, 2026-09-10).
 

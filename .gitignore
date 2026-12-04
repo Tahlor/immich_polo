@@ -11,3 +11,6 @@ apps/api/data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+apps/client/android/
+apps/client/ios/
+artifacts/

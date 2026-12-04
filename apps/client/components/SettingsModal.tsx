@@ -12,6 +12,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { POLO_API_URL, type ImmichConnection, type PublicUser } from "../lib/api";
 import { APP_VERSION_LABEL, colors } from "../lib/theme";
+import {
+  checkForAppUpdate,
+  openUpdateDownload,
+  type ReleaseManifest,
+  type UpdateCheckResult,
+} from "../lib/updates";
 import { Avatar } from "./Avatar";
 
 interface SettingsModalProps {
@@ -40,6 +46,22 @@ export function SettingsModal({
   const insets = useSafeAreaInsets();
   const [immichUrl, setImmichUrl] = useState(defaultImmichUrl);
   const [immichApiKey, setImmichApiKey] = useState("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const result = await checkForAppUpdate();
+      setUpdateResult(result);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleDownloadUpdate = (release: ReleaseManifest) => {
+    void openUpdateDownload(release);
+  };
 
   const handleConnect = async () => {
     const ok = await onConnectImmich(immichUrl.trim(), immichApiKey.trim());
@@ -148,6 +170,40 @@ export function SettingsModal({
                 <Text style={styles.infoValue} numberOfLines={1}>
                   {POLO_API_URL}
                 </Text>
+              </View>
+              <View style={styles.divider} />
+              <View style={{ gap: 8 }}>
+                <Pressable
+                  disabled={checkingUpdate}
+                  onPress={() => void handleCheckUpdate()}
+                  style={[styles.secondaryButton, checkingUpdate && styles.disabled]}
+                >
+                  {checkingUpdate ? (
+                    <ActivityIndicator size="small" color={colors.immichBlue} />
+                  ) : (
+                    <Text style={styles.secondaryButtonText}>Check for Updates</Text>
+                  )}
+                </Pressable>
+                {updateResult?.status === "up_to_date" ? (
+                  <Text style={styles.mutedText}>Up to date ({updateResult.latestVersion}).</Text>
+                ) : null}
+                {updateResult?.status === "error" ? (
+                  <Text style={styles.errorText}>{updateResult.message}</Text>
+                ) : null}
+                {updateResult?.status === "available" ? (
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.connectedText}>
+                      Update available: v{updateResult.release.versionName} (build{" "}
+                      {updateResult.release.versionCode})
+                    </Text>
+                    <Pressable
+                      onPress={() => handleDownloadUpdate(updateResult.release)}
+                      style={styles.primaryButton}
+                    >
+                      <Text style={styles.primaryButtonText}>Download & Install Update</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </View>
             </View>
           </View>
@@ -337,5 +393,19 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.45,
+  },
+  secondaryButton: {
+    backgroundColor: colors.immichBlueBg,
+    borderWidth: 1,
+    borderColor: colors.immichBlue,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryButtonText: {
+    color: colors.immichBlue,
+    fontSize: 14,
+    fontWeight: "700",
   },
 });

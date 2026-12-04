@@ -27,7 +27,7 @@ interface AssetDto {
   fileCreatedAt?: string | null;
   width?: number | null;
   height?: number | null;
-  duration?: number | null;
+  duration?: number | string | null;
 }
 
 interface SearchDto {
@@ -78,6 +78,26 @@ async function expectJson<T>(response: Response, operation: string): Promise<T> 
   return (await response.json()) as T;
 }
 
+function parseDurationMs(duration: number | string | null | undefined): number | null {
+  if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0) {
+    return Math.round(duration);
+  }
+  if (typeof duration === "string") {
+    const trimmed = duration.trim();
+    const match = trimmed.match(/^(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d+))?$/);
+    if (match) {
+      const hours = Number.parseInt(match[1] ?? "0", 10);
+      const minutes = Number.parseInt(match[2] ?? "0", 10);
+      const seconds = Number.parseInt(match[3] ?? "0", 10);
+      const frac = match[4] ? Number.parseFloat(`0.${match[4]}`) : 0;
+      return Math.round(((hours * 3600 + minutes * 60 + seconds) + frac) * 1000);
+    }
+    const asNumber = Number(trimmed);
+    if (Number.isFinite(asNumber) && asNumber >= 0) return Math.round(asNumber);
+  }
+  return null;
+}
+
 function mapAsset(asset: AssetDto): MediaAsset {
   if (asset.type !== "IMAGE" && asset.type !== "VIDEO") {
     throw new Error(`Unsupported Immich asset type: ${asset.type}`);
@@ -93,7 +113,7 @@ function mapAsset(asset: AssetDto): MediaAsset {
     capturedAt,
     width: asset.width ?? null,
     height: asset.height ?? null,
-    durationMs: asset.duration ?? null,
+    durationMs: parseDurationMs(asset.duration),
   };
 }
 

@@ -51,6 +51,12 @@ import {
 import { ComposeController, safeCapturedAt, type ComposeState, type DraftMedia, type SendTransport } from "../lib/compose";
 import { clearSessionToken, loadSessionToken, saveSessionToken } from "../lib/session";
 import {
+  checkForAppUpdate,
+  isAndroidNative,
+  openUpdateDownload,
+  type ReleaseManifest,
+} from "../lib/updates";
+import {
   colors,
   firstName,
   formatFriendlyError,
@@ -131,6 +137,20 @@ export default function HomeScreen() {
   const [immichError, setImmichError] = useState<string | null>(null);
   const [playerIndex, setPlayerIndex] = useState<number | null>(null);
   const [composeModalVisible, setComposeModalVisible] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<ReleaseManifest | null>(null);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    let active = true;
+    void checkForAppUpdate().then((result) => {
+      if (active && result.status === "available") {
+        setAvailableUpdate(result.release);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Composer
   const [compose, setCompose] = useState<ComposeState>({
@@ -953,6 +973,17 @@ export default function HomeScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
+        {availableUpdate && (
+          <Pressable
+            onPress={() => void openUpdateDownload(availableUpdate)}
+            style={styles.connectBanner}
+          >
+            <Text style={styles.connectBannerText}>
+              Update available: v{availableUpdate.versionName} (build {availableUpdate.versionCode}) — Tap to install →
+            </Text>
+          </Pressable>
+        )}
+
         {!primaryConnection && (
           <Pressable
             onPress={() => {

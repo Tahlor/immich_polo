@@ -20,11 +20,9 @@ Polo has its own accounts. Usernames are normalized to lowercase; passwords are 
 
 - `GET /health` — liveness.
 - `GET /ready` — SQLite readiness plus configured Immich provider name.
-- `GET /threads` — only current-user threads.
-- `POST /threads` — create thread; current user always included.
-- `GET /threads/:threadId/posts` — membership required; members see published posts and an author also sees their own scheduled posts. Raw Immich asset IDs/credentials are not returned.
-
-Current read limitations: thread lists are ordered by thread creation, post lists by post creation (not publication). Responses do not include current-user PostView, unread counts or latest-post summaries. `PUT /posts/:postId/view` persists/returns view state, but there is no read-back route wired into client resume. Correct chronology and read-state summaries are planned in #8; do not treat them as implemented.
+- `GET /threads` — only current-user threads, ordered by latest visible published activity (`COALESCE(lastPostTimestamp, threads.created_at) DESC`). Each thread includes `unreadCount` (published posts from other members without a current-user `watched_at`) and `lastPost` summary (`id`, `authorId`, `authorDisplayName`, `mediaType`, `caption`, `publishedAt`).
+- `POST /threads` — create thread; current user always included. Untitled 1:1 direct threads reuse an existing untitled 2-member thread (`200`) rather than creating duplicates; new threads return `201`.
+- `GET /threads/:threadId/posts` — membership required; members see published posts and an author also sees their own scheduled posts, ordered by publication/visible time (`COALESCE(published_at, visible_at, created_at) ASC`). Each post includes current-user `myView` (`{ firstSeenAt, watchedAt, playbackPositionMs } | null`). Raw Immich asset IDs/credentials are not returned.
 
 ## Immich connection and picker routes
 
@@ -111,8 +109,8 @@ A recipient receives `404` for scheduled media before publication; the author ma
 
 ## Scheduling/watch
 
-- `PATCH /posts/:postId/schedule` — author-only future reschedule of a scheduled post.
-- `DELETE /posts/:postId` — author-only Polo metadata delete; never calls Immich delete.
+- `PATCH /posts/:postId/schedule` — author + current thread member future reschedule of a scheduled post (`403 not_thread_member` if removed).
+- `DELETE /posts/:postId` — author + current thread member Polo metadata delete (`403 not_thread_member` if removed); never calls Immich delete.
 - `PUT /posts/:postId/view` — published-post member view/watch state; optional `playbackPositionMs`.
 
 The server publication worker persists exactly one notification-outbox event per publication, but actual push delivery remains #9.
