@@ -171,3 +171,33 @@ export const pushRegistrations = sqliteTable(
     index("push_registrations_user_idx").on(table.userId),
   ],
 );
+
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    codeHash: text("code_hash").notNull(),
+    createdByUserId: text("created_by_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    usedByUserId: text("used_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at").notNull(),
+    usedAt: timestamp("used_at"),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("invites_code_hash_uq").on(table.codeHash),
+    index("invites_created_by_idx").on(table.createdByUserId),
+  ],
+);
+
+export const notificationDeliveries = sqliteTable(
+  "notification_deliveries",
+  {
+    outboxId: text("outbox_id").notNull().references(() => notificationOutbox.id, { onDelete: "cascade" }),
+    registrationId: text("registration_id").notNull().references(() => pushRegistrations.id, { onDelete: "cascade" }),
+    status: text("status", { enum: ["sent", "failed"] }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    deliveredAt: timestamp("delivered_at"),
+  },
+  (table) => [primaryKey({ columns: [table.outboxId, table.registrationId] })],
+);

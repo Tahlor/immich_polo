@@ -31,6 +31,11 @@ The [household MVP audit/finish plan](MVP_FINISH_PLAN.md) adds the user-facing r
   - `GET /threads/:threadId/posts` sorts by publication time and returns current-user `myView` (`firstSeenAt`, `watchedAt`, `playbackPositionMs`).
   - `PATCH /posts/:postId/schedule` and `DELETE /posts/:postId` enforce current thread membership.
   - Client refactored into dark Marco Polo UI: faces-first Inbox with unread badges, virtualized thumbnail-first Thread feed, single active `MediaPlayerModal` (`1x/1.5x/2x` speed, resume, `Next Unwatched →`, delete confirmation), `ImmichPickerModal` (`All/Videos/Photos`), `ComposeModal` (one-tap schedule presets), `SettingsModal` (visible version + Check for Updates), web+native authenticated media, 401-only session clearing, Android `BackHandler`, safe-area insets, and static Expo web deployment at `https://polo.taylorarchibald.com/`.
+- **2026-12-11 Phase 1 household MVP pass (`v0.2.0`):**
+  - Single-use SHA-256-hashed invite codes (`POST /invites`, `inviteCode` on `/auth/register`) + shareable `?invite=` links and Settings invite generator (`#21`).
+  - Owner-only Immich key rotation (`PUT /immich-connections/:connectionId`) preserving `connectionId` so existing posts recover cleanly (`#3`/`#4`).
+  - Push registrations (`POST/DELETE /push-registrations`), `PATCH /auth/me` notification preferences, Expo Push outbox delivery worker with per-device tracking and dead-token invalidation, and `?thread=` deep-link routing (`#9`).
+  - Fast `arm64-v8a` standalone APK builds (`scripts/build-android-apk.sh`, `v0.2.0` build 2, ~44.5 MB, 5m build) published to both APK channels.
 - stable Android package identity, app icon, in-app `release.json` auto-update checks, local ARM64 build script (`scripts/build-android-apk.sh`), and EAS preview APK profile.
 - Archimedes systemd/nginx/env/SQLite backup/restore templates.
 

@@ -4,6 +4,13 @@ export interface PublicUser {
   id: string;
   displayName: string;
   username: string;
+  notificationEnabled?: boolean;
+}
+
+export interface InviteSummary {
+  id: string;
+  code: string;
+  expiresAt: string;
 }
 
 export type PoloUser = PublicUser;
@@ -140,7 +147,13 @@ export async function getHealth(signal?: AbortSignal): Promise<{ ok: boolean; se
   return requestJson("/health", { signal });
 }
 
-export async function register(input: { registrationSecret: string; username: string; displayName: string; password: string }): Promise<AuthResult> {
+export async function register(input: {
+  registrationSecret?: string;
+  inviteCode?: string;
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<AuthResult> {
   return requestJson("/auth/register", { method: "POST", body: JSON.stringify(input) });
 }
 
@@ -151,6 +164,35 @@ export async function login(username: string, password: string): Promise<AuthRes
 export async function getMe(token: string): Promise<PublicUser> {
   const result = await requestJson<{ user: PublicUser }>("/auth/me", {}, token);
   return result.user;
+}
+
+export async function updateMe(token: string, input: { notificationEnabled: boolean }): Promise<PublicUser> {
+  const result = await requestJson<{ user: PublicUser }>(
+    "/auth/me",
+    { method: "PATCH", body: JSON.stringify(input) },
+    token,
+  );
+  return result.user;
+}
+
+export async function createInvite(token: string, expiresInHours = 168): Promise<InviteSummary> {
+  const result = await requestJson<{ invite: InviteSummary }>(
+    "/invites",
+    { method: "POST", body: JSON.stringify({ expiresInHours }) },
+    token,
+  );
+  return result.invite;
+}
+
+export async function registerPushToken(
+  token: string,
+  input: { token: string; platform: "android" | "ios" | "web" },
+): Promise<void> {
+  await requestJson("/push-registrations", { method: "POST", body: JSON.stringify(input) }, token);
+}
+
+export async function unregisterPushToken(token: string, pushToken: string): Promise<void> {
+  await requestJson("/push-registrations", { method: "DELETE", body: JSON.stringify({ token: pushToken }) }, token);
 }
 
 export async function logout(token: string): Promise<void> {
@@ -181,6 +223,18 @@ export async function createImmichConnection(token: string, baseUrl: string, api
   return (await requestJson<{ connection: ImmichConnection }>(
     "/immich-connections",
     { method: "POST", body: JSON.stringify({ baseUrl, apiKey }) },
+    token,
+  )).connection;
+}
+
+export async function updateImmichConnection(
+  token: string,
+  connectionId: string,
+  input: { baseUrl?: string; apiKey: string },
+): Promise<ImmichConnection> {
+  return (await requestJson<{ connection: ImmichConnection }>(
+    `/immich-connections/${encodeURIComponent(connectionId)}`,
+    { method: "PUT", body: JSON.stringify(input) },
     token,
   )).connection;
 }

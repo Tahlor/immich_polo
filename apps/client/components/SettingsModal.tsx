@@ -2,15 +2,23 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { POLO_API_URL, type ImmichConnection, type PublicUser } from "../lib/api";
+import {
+  POLO_API_URL,
+  type ImmichConnection,
+  type InviteSummary,
+  type PublicUser,
+} from "../lib/api";
 import { APP_VERSION_LABEL, colors } from "../lib/theme";
 import {
   checkForAppUpdate,
@@ -28,6 +36,9 @@ interface SettingsModalProps {
   busy: boolean;
   error: string | null;
   onConnectImmich: (url: string, apiKey: string) => Promise<boolean>;
+  onUpdateImmichKey: (connectionId: string, url: string, apiKey: string) => Promise<boolean>;
+  onCreateInvite: () => Promise<InviteSummary | null>;
+  onToggleNotifications: (enabled: boolean) => Promise<void>;
   onSignOut: () => void;
   onClose: () => void;
 }
@@ -40,12 +51,21 @@ export function SettingsModal({
   busy,
   error,
   onConnectImmich,
+  onUpdateImmichKey,
+  onCreateInvite,
+  onToggleNotifications,
   onSignOut,
   onClose,
 }: SettingsModalProps) {
   const insets = useSafeAreaInsets();
   const [immichUrl, setImmichUrl] = useState(defaultImmichUrl);
   const [immichApiKey, setImmichApiKey] = useState("");
+  const [rotatingKey, setRotatingKey] = useState(false);
+  const [rotateUrl, setRotateUrl] = useState(connection?.baseUrl ?? defaultImmichUrl);
+  const [rotateKey, setRotateKey] = useState("");
+  const [invite, setInvite] = useState<InviteSummary | null>(null);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
 
@@ -68,6 +88,41 @@ export function SettingsModal({
     if (ok) {
       setImmichApiKey("");
     }
+  };
+
+  const handleRotateKey = async () => {
+    if (!connection) return;
+    const ok = await onUpdateImmichKey(connection.id, rotateUrl.trim(), rotateKey.trim());
+    if (ok) {
+      setRotateKey("");
+      setRotatingKey(false);
+    }
+  };
+
+  const handleCreateInvite = async () => {
+    setCreatingInvite(true);
+    setCopiedInvite(false);
+    try {
+      const created = await onCreateInvite();
+      if (created) setInvite(created);
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const inviteLink = invite ? `${POLO_API_URL}/?invite=${encodeURIComponent(invite.code)}` : null;
+
+  const handleShareInvite = async () => {
+    if (!inviteLink) return;
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopiedInvite(true);
+      return;
+    }
+    await Share.share({
+      message: `Join me on Immich Polo: ${inviteLink}`,
+      url: inviteLink,
+    });
   };
 
   return (
@@ -111,6 +166,66 @@ export function SettingsModal({
                   <Text style={styles.versionBadge}>v{connection.serverVersion}</Text>
                 </View>
                 <Text style={styles.mutedText}>{connection.baseUrl}</Text>
+                {rotatingKey ? (
+                  <View style={{ gap: 10, marginTop: 6 }}>
+                    <TextInput
+                      value={rotateUrl}
+                      onChangeText={setRotateUrl}
+                      placeholder="Immich server URL"
+                      placeholderTextColor={colors.subtle}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={styles.input}
+                    />
+                    <TextInput
+                      value={rotateKey}
+                      onChangeText={setRotateKey}
+                      placeholder="New Immich API key"
+                      placeholderTextColor={colors.subtle}
+                      secureTextEntry
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={styles.input}
+                    />
+                    {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <Pressable
+                        onPress={() => {
+                          setRotatingKey(false);
+                          setRotateKey("");
+                        }}
+                        style={[styles.secondaryButton, { flex: 1 }]}
+                      >
+                        <Text style={styles.secondaryButtonText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={busy || !rotateKey.trim()}
+                        onPress={() => void handleRotateKey()}
+                        style={[
+                          styles.primaryButton,
+                          { flex: 1 },
+                          (busy || !rotateKey.trim()) && styles.disabled,
+                        ]}
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color={colors.bg} />
+                        ) : (
+                          <Text style={styles.primaryButtonText}>Save New Key</Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      setRotateUrl(connection.baseUrl);
+                      setRotatingKey(true);
+                    }}
+                    style={[styles.secondaryButton, { marginTop: 4 }]}
+                  >
+                    <Text style={styles.secondaryButtonText}>Update API Key</Text>
+                  </Pressable>
+                )}
               </View>
             ) : (
               <View style={styles.card}>
@@ -154,6 +269,57 @@ export function SettingsModal({
                 </Pressable>
               </View>
             )}
+          </View>
+
+          {/* Invite Someone section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Invite Someone</Text>
+            <View style={styles.card}>
+              <Text style={styles.mutedText}>
+                Create a single-use invite link valid for 7 days.
+              </Text>
+              {invite && inviteLink ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.infoValue} selectable>
+                    {inviteLink}
+                  </Text>
+                  <Pressable onPress={() => void handleShareInvite()} style={styles.primaryButton}>
+                    <Text style={styles.primaryButtonText}>
+                      {copiedInvite ? "Copied!" : Platform.OS === "web" ? "Copy Invite Link" : "Share Invite Link"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              <Pressable
+                disabled={creatingInvite}
+                onPress={() => void handleCreateInvite()}
+                style={[styles.secondaryButton, creatingInvite && styles.disabled]}
+              >
+                {creatingInvite ? (
+                  <ActivityIndicator size="small" color={colors.immichBlue} />
+                ) : (
+                  <Text style={styles.secondaryButtonText}>
+                    {invite ? "Generate Another Link" : "Create Invite Link"}
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Preferences section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Preferences</Text>
+            <View style={styles.card}>
+              <View style={styles.infoRow}>
+                <Text style={styles.infoKey}>Push Notifications</Text>
+                <Switch
+                  value={user.notificationEnabled ?? true}
+                  onValueChange={(value) => void onToggleNotifications(value)}
+                  trackColor={{ false: colors.border, true: colors.emerald }}
+                  thumbColor={colors.white}
+                />
+              </View>
+            </View>
           </View>
 
           {/* About section */}

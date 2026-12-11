@@ -10,10 +10,12 @@ Polo has its own accounts. Usernames are normalized to lowercase; passwords are 
 
 `POST /auth/register` currently requires the server-held `POLO_REGISTRATION_SECRET`. It is bootstrap plumbing, not Universal SSO.
 
-- `POST /auth/register` — `registrationSecret`, `username`, `displayName`, `password`; returns `{token, expiresAt, user}`.
+- `POST /auth/register` — `inviteCode` (single-use) or `registrationSecret` (bootstrap), plus `username`, `displayName`, `password`; returns `{token, expiresAt, user}`.
 - `POST /auth/login` — username/password session creation.
-- `GET /auth/me` — current user.
+- `GET /auth/me` — current user (including `notificationEnabled`).
+- `PATCH /auth/me` — update current user preferences (`notificationEnabled`).
 - `POST /auth/logout` — deletes current session, `204`.
+- `POST /invites` — authenticated user creates a single-use invite code (`expiresInHours`, default 168); stored SHA-256 hashed.
 - `GET /users` — public Polo user directory for the small self-hosted instance.
 
 ## Health/core/thread
@@ -33,6 +35,9 @@ Lists only the current user's connection metadata.
 
 ### `POST /immich-connections`
 Body: `baseUrl`, `apiKey`. The selected provider must successfully verify the connection before Polo encrypts/stores the key. With the default `IMMICH_PROVIDER=unverified`, this fails closed; a validated deployment selects `official-v3`.
+
+### `PUT /immich-connections/:connectionId`
+Owner-only key rotation/reconnect (`baseUrl?`, `apiKey`). Enforces `IMMICH_ALLOWED_BASE_URLS`, verifies with provider, and updates encrypted credentials while preserving `connectionId` so existing posts recover cleanly.
 
 If `IMMICH_ALLOWED_BASE_URLS` is configured, other base URLs return `403
 immich_base_url_not_allowed` before provider verification. Trailing slashes
@@ -107,13 +112,15 @@ Same authorization boundary. Images currently use the provider preview stream; v
 
 A recipient receives `404` for scheduled media before publication; the author may inspect their own scheduled media.
 
-## Scheduling/watch
+## Scheduling/watch & push notifications
 
 - `PATCH /posts/:postId/schedule` — author + current thread member future reschedule of a scheduled post (`403 not_thread_member` if removed).
 - `DELETE /posts/:postId` — author + current thread member Polo metadata delete (`403 not_thread_member` if removed); never calls Immich delete.
 - `PUT /posts/:postId/view` — published-post member view/watch state; optional `playbackPositionMs`.
+- `POST /push-registrations` — register/reactivate an Expo push token (`token`, `platform`, `provider`).
+- `DELETE /push-registrations` — invalidate a push token for the current user (`204`).
 
-The server publication worker persists exactly one notification-outbox event per publication, but actual push delivery remains #9.
+The server scheduler publishes due posts into `notification_outbox` and delivers pending outbox events via the Expo Push API with per-device `notification_deliveries` tracking and automatic `DeviceNotRegistered` invalidation.
 
 ## Planned, not implemented
 

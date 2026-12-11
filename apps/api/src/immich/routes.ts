@@ -13,6 +13,10 @@ const CreateConnectionSchema = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string().min(1).max(4096),
 });
+const UpdateConnectionSchema = z.object({
+  baseUrl: z.string().url().optional(),
+  apiKey: z.string().min(1).max(4096),
+});
 const ConnectionParamsSchema = z.object({ connectionId: z.string().min(1) });
 const AssetParamsSchema = z.object({ connectionId: z.string().min(1), assetId: z.string().min(1) });
 const AssetQuerySchema = z.object({
@@ -112,6 +116,63 @@ export function registerImmichRoutes(
         lastVerifiedAt: new Date(now).toISOString(),
       },
     });
+  });
+
+  app.put("/immich-connections/:connectionId", async (request, reply) => {
+    const user = requireUser(request, reply, sqlite);
+    if (!user) return;
+    if (!crypto) return reply.code(503).send({ error: "credential_encryption_not_configured" });
+    const params = ConnectionParamsSchema.safeParse(request.params);
+    const parsed = UpdateConnectionSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({ error: "invalid_request" });
+
+    const existing = sqlite
+      .prepare(
+        `SELECT id, base_url AS baseUrl FROM immich_connections WHERE id = ? AND user_id = ?`,
+      )
+      .get(params.data.connectionId, user.id) as { id: string; baseUrl: string } | undefined;
+    if (!existing) return reply.code(404).send({ error: "immich_connection_not_found" });
+
+    const baseUrl = normalizeBaseUrl(parsed.data.baseUrl ?? existing.baseUrl);
+    if (allowedOrigins.size > 0 && !allowedOrigins.has(baseUrl)) {
+      return reply.code(403).send({ error: "immich_base_url_not_allowed" });
+    }
+
+    let info;
+    try {
+      info = await provider.verifyConnection({ baseUrl, apiKey: parsed.data.apiKey });
+    } catch (error) {
+      return sendImmichError(reply, error);
+    }
+
+    const now = Date.now();
+    sqlite
+      .prepare(
+        `UPDATE immich_connections
+         SET base_url = ?, credential_ciphertext = ?, immich_user_id = ?,
+             server_version = ?, last_verified_at = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+      )
+      .run(
+        baseUrl,
+        crypto.seal(parsed.data.apiKey),
+        info.immichUserId ?? null,
+        info.serverVersion,
+        now,
+        now,
+        existing.id,
+        user.id,
+      );
+
+    return {
+      connection: {
+        id: existing.id,
+        baseUrl,
+        immichUserId: info.immichUserId ?? null,
+        serverVersion: info.serverVersion,
+        lastVerifiedAt: new Date(now).toISOString(),
+      },
+    };
   });
 
   app.get("/immich-connections/:connectionId/assets", async (request, reply) => {

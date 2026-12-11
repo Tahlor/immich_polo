@@ -49,4 +49,63 @@ describe("Polo authentication", () => {
     });
     expect(response.statusCode).toBe(403);
   });
+
+  it("creates single-use invite codes and updates notification preferences", async () => {
+    ({ app } = buildApp({ databasePath: ":memory:", registrationSecret }));
+    const alice = await register("alice", "Alice");
+
+    const inviteRes = await app.inject({
+      method: "POST",
+      url: "/invites",
+      headers: { authorization: `Bearer ${alice.token}` },
+      payload: { expiresInHours: 24 },
+    });
+    expect(inviteRes.statusCode).toBe(201);
+    const code = inviteRes.json().invite.code as string;
+    expect(code.length).toBeGreaterThan(8);
+
+    const bobRes = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        inviteCode: code,
+        username: "bob",
+        displayName: "Bob",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(bobRes.statusCode).toBe(201);
+    expect(bobRes.json().user.notificationEnabled).toBe(true);
+
+    // Reusing the same invite code is rejected
+    const reuseRes = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        inviteCode: code,
+        username: "charlie",
+        displayName: "Charlie",
+        password: "correct horse battery staple",
+      },
+    });
+    expect(reuseRes.statusCode).toBe(403);
+    expect(reuseRes.json().error).toBe("invalid_invite_code");
+
+    // Toggle notification preferences via PATCH /auth/me
+    const patchRes = await app.inject({
+      method: "PATCH",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${alice.token}` },
+      payload: { notificationEnabled: false },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().user.notificationEnabled).toBe(false);
+
+    const meRes = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${alice.token}` },
+    });
+    expect(meRes.json().user.notificationEnabled).toBe(false);
+  });
 });

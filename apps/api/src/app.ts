@@ -10,6 +10,7 @@ import { loadConfig } from "./config.js";
 import { checkDatabase, createDatabase } from "./db/client.js";
 import { registerImmichRoutes } from "./immich/routes.js";
 import { registerMediaRoutes } from "./media/routes.js";
+import { registerNotificationRoutes } from "./notifications/routes.js";
 import { registerExistingImmichPostRoute } from "./posts/from-immich.js";
 import { registerPostRoutes } from "./posts/routes.js";
 import { registerLocalUploadRoute } from "./posts/upload.js";
@@ -62,6 +63,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerThreadRoutes(app, database.sqlite);
   registerPostRoutes(app, database.sqlite);
   registerSendStatusRoute(app, database.sqlite);
+  registerNotificationRoutes(app, database.sqlite);
   registerImmichRoutes(app, database.sqlite, immichProvider, credentialCrypto, config.immichAllowedBaseUrls);
   registerExistingImmichPostRoute(app, database.sqlite, immichProvider, credentialCrypto);
   registerLocalUploadRoute(app, database.sqlite, immichProvider, credentialCrypto);

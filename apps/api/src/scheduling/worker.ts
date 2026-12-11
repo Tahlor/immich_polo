@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { FastifyBaseLogger } from "fastify";
+import { deliverPendingNotifications } from "../notifications/worker.js";
 import { publishDuePosts } from "./publish-due.js";
 
 export interface PublicationScheduler {
@@ -12,6 +13,8 @@ export function startPublicationScheduler(
   logger: FastifyBaseLogger,
   intervalMs = 5_000,
 ): PublicationScheduler {
+  let delivering = false;
+
   const runNow = (nowMs = Date.now()) => {
     try {
       const result = publishDuePosts(sqlite, nowMs);
@@ -20,6 +23,17 @@ export function startPublicationScheduler(
       }
     } catch (error) {
       logger.error({ err: error }, "scheduled publication pass failed");
+    }
+
+    if (!delivering) {
+      delivering = true;
+      void deliverPendingNotifications(sqlite, { logger, nowMs })
+        .catch((error) => {
+          logger.error({ err: error }, "notification delivery pass failed");
+        })
+        .finally(() => {
+          delivering = false;
+        });
     }
   };
 

@@ -1,8 +1,8 @@
 import type { PostSummary, ThreadSummary } from "./api";
 import { PoloApiError } from "./api";
 
-export const APP_VERSION_NAME = "0.1.0";
-export const APP_VERSION_CODE = 1;
+export const APP_VERSION_NAME = "0.2.0";
+export const APP_VERSION_CODE = 2;
 export const APP_VERSION_LABEL = `v${APP_VERSION_NAME} (build ${APP_VERSION_CODE})`;
 
 export const colors = {
@@ -113,6 +113,7 @@ const FRIENDLY_ERROR_MAP: Record<string, string> = {
   invalid_credentials: "Incorrect username or password.",
   username_taken: "That username is already taken.",
   invalid_registration_secret: "Incorrect household invite secret.",
+  invalid_invite_code: "That invite code is invalid, expired, or already used.",
   invalid_request: "Please check your inputs and try again.",
   unauthorized: "Your session has expired. Please log in again.",
   forbidden: "You don't have permission to do that.",

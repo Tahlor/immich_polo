@@ -6,6 +6,7 @@ import {
   AppState,
   BackHandler,
   FlatList,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -24,6 +25,7 @@ import { SettingsModal } from "../components/SettingsModal";
 import {
   cancelSend,
   createImmichConnection,
+  createInvite,
   createPostFromImmich,
   createThread,
   deletePost,
@@ -39,9 +41,12 @@ import {
   PoloApiError,
   register,
   reschedulePost,
+  updateImmichConnection,
+  updateMe,
   uploadLocalPost,
   type ImmichAsset,
   type ImmichConnection,
+  type InviteSummary,
   type LocalUploadFile,
   type PostSummary,
   type PostViewSummary,
@@ -111,10 +116,13 @@ export default function HomeScreen() {
 
   // Auth form
   const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [registerKind, setRegisterKind] = useState<"invite" | "secret">("invite");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [registrationSecret, setRegistrationSecret] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
 
   // Shared state
   const [busy, setBusy] = useState(false);
@@ -138,6 +146,38 @@ export default function HomeScreen() {
   const [playerIndex, setPlayerIndex] = useState<number | null>(null);
   const [composeModalVisible, setComposeModalVisible] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseManifest | null>(null);
+
+  useEffect(() => {
+    const applyDeepLink = (rawUrl: string | null) => {
+      if (!rawUrl) return;
+      try {
+        const queryStart = rawUrl.indexOf("?");
+        if (queryStart === -1) return;
+        const params = new URLSearchParams(rawUrl.slice(queryStart + 1));
+        const invite = params.get("invite")?.trim();
+        if (invite) {
+          setInviteCode(invite);
+          setRegisterKind("invite");
+          setAuthMode("register");
+        }
+        const threadId = params.get("thread")?.trim();
+        if (threadId) {
+          setPendingThreadId(threadId);
+        }
+      } catch {
+        // Ignore malformed deep links
+      }
+    };
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      applyDeepLink(window.location.href);
+      return;
+    }
+
+    void Linking.getInitialURL().then(applyDeepLink);
+    const sub = Linking.addEventListener("url", (event) => applyDeepLink(event.url));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (!isAndroidNative()) return;
@@ -328,7 +368,9 @@ export default function HomeScreen() {
               username: username.trim(),
               password,
               displayName: displayName.trim(),
-              registrationSecret: registrationSecret.trim(),
+              ...(registerKind === "invite"
+                ? { inviteCode: inviteCode.trim() }
+                : { registrationSecret: registrationSecret.trim() }),
             });
       await saveSessionToken(result.token);
       const current = { token: result.token, user: result.user };
@@ -337,6 +379,7 @@ export default function HomeScreen() {
       setSession(current);
       setPassword("");
       setRegistrationSecret("");
+      setInviteCode("");
     } catch (err) {
       setError(formatFriendlyError(err));
     } finally {
@@ -398,6 +441,53 @@ export default function HomeScreen() {
     setShowImmichPicker(false);
     setError(null);
     if (session) void refreshHome(session).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!session || !pendingThreadId || threads.length === 0) return;
+    const match = threads.find((t) => t.id === pendingThreadId);
+    if (match) {
+      setPendingThreadId(null);
+      void openThread(match);
+    }
+  }, [pendingThreadId, session, threads]);
+
+  const updateImmichKey = async (connectionId: string, url: string, apiKey: string): Promise<boolean> => {
+    if (!session) return false;
+    setBusy(true);
+    setSettingsError(null);
+    try {
+      await updateImmichConnection(session.token, connectionId, { baseUrl: url || undefined, apiKey });
+      await refreshHome(session);
+      return true;
+    } catch (err) {
+      setSettingsError(formatFriendlyError(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateInvite = async (): Promise<InviteSummary | null> => {
+    if (!session) return null;
+    setSettingsError(null);
+    try {
+      return await createInvite(session.token);
+    } catch (err) {
+      setSettingsError(formatFriendlyError(err));
+      return null;
+    }
+  };
+
+  const handleToggleNotifications = async (enabled: boolean): Promise<void> => {
+    if (!session) return;
+    setSettingsError(null);
+    try {
+      const updatedUser = await updateMe(session.token, { notificationEnabled: enabled });
+      setSession((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+    } catch (err) {
+      setSettingsError(formatFriendlyError(err));
+    }
   };
 
   const startOrOpenDirectThread = async (otherUser: PublicUser) => {
@@ -747,14 +837,35 @@ export default function HomeScreen() {
               style={styles.input}
             />
             {authMode === "register" && (
-              <TextInput
-                value={registrationSecret}
-                onChangeText={setRegistrationSecret}
-                placeholder="Household invite code"
-                placeholderTextColor={colors.subtle}
-                secureTextEntry
-                style={styles.input}
-              />
+              <View style={{ gap: 8 }}>
+                {registerKind === "invite" ? (
+                  <TextInput
+                    value={inviteCode}
+                    onChangeText={setInviteCode}
+                    placeholder="Invite code"
+                    placeholderTextColor={colors.subtle}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                ) : (
+                  <TextInput
+                    value={registrationSecret}
+                    onChangeText={setRegistrationSecret}
+                    placeholder="Household invite code"
+                    placeholderTextColor={colors.subtle}
+                    secureTextEntry
+                    style={styles.input}
+                  />
+                )}
+                <Pressable
+                  onPress={() => setRegisterKind((k) => (k === "invite" ? "secret" : "invite"))}
+                >
+                  <Text style={{ color: colors.immichBlue, fontSize: 13, fontWeight: "600", textAlign: "right" }}>
+                    {registerKind === "invite" ? "Use household secret instead" : "Have an invite code?"}
+                  </Text>
+                </Pressable>
+              </View>
             )}
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
             <Pressable
@@ -938,6 +1049,9 @@ export default function HomeScreen() {
           busy={busy}
           error={settingsError}
           onConnectImmich={connectImmich}
+          onUpdateImmichKey={updateImmichKey}
+          onCreateInvite={handleCreateInvite}
+          onToggleNotifications={handleToggleNotifications}
           onSignOut={() => void signOut()}
           onClose={() => {
             setShowSettings(false);
@@ -1083,6 +1197,9 @@ export default function HomeScreen() {
         busy={busy}
         error={settingsError}
         onConnectImmich={connectImmich}
+        onUpdateImmichKey={updateImmichKey}
+        onCreateInvite={handleCreateInvite}
+        onToggleNotifications={handleToggleNotifications}
         onSignOut={() => void signOut()}
         onClose={() => {
           setShowSettings(false);

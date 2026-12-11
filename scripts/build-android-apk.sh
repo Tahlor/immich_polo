@@ -26,6 +26,10 @@ if [[ ! -d "$android_dir" || "${CLEAN_PREBUILD:-0}" == "1" ]]; then
   (cd "$client_dir" && npx expo prebuild --platform android --no-install)
 fi
 
+# Always sync versionCode / versionName from app.json into android/app/build.gradle for incremental builds
+sed -i -E "s/versionCode [0-9]+/versionCode ${version_code}/" "$android_dir/app/build.gradle"
+sed -i -E "s/versionName \"[^\"]+\"/versionName \"${version_name}\"/" "$android_dir/app/build.gradle"
+
 printf 'sdk.dir=%s\n' "$sdk_dir" > "$android_dir/local.properties"
 
 gradle_args=()
@@ -50,6 +54,10 @@ EOF
   # React Native's Gradle plugin does not auto-detect %OS-BIN% on aarch64 Linux; point directly to linux64-bin (run via QEMU).
   sed -i 's|%OS-BIN%|linux64-bin|g' "$android_dir/app/build.gradle"
 fi
+
+# Default to arm64-v8a for fast local builds and lean APKs (override with REACT_NATIVE_ARCHS=armeabi-v7a,arm64-v8a,x86,x86_64 for universal)
+react_native_archs="${REACT_NATIVE_ARCHS:-arm64-v8a}"
+gradle_args+=("-PreactNativeArchitectures=${react_native_archs}")
 
 # Build standalone APK with embedded JS bundle (release build signed with debug keystore by Expo template)
 "$android_dir/gradlew" -p "$android_dir" "${gradle_args[@]}" assembleRelease
