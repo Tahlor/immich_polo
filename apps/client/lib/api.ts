@@ -161,6 +161,14 @@ export async function login(username: string, password: string): Promise<AuthRes
   return requestJson("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
 }
 
+export async function loginWithSso(): Promise<AuthResult> {
+  return requestJson("/auth/sso", { method: "POST", credentials: "include" });
+}
+
+export async function exchangeSsoCode(code: string): Promise<AuthResult> {
+  return requestJson("/auth/sso/exchange", { method: "POST", body: JSON.stringify({ code }) });
+}
+
 export async function getMe(token: string): Promise<PublicUser> {
   const result = await requestJson<{ user: PublicUser }>("/auth/me", {}, token);
   return result.user;

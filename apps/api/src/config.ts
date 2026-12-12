@@ -9,6 +9,9 @@ const ConfigSchema = z.object({
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   IMMICH_PROVIDER: z.enum(["unverified", "official-v3"]).default("unverified"),
   IMMICH_ALLOWED_BASE_URLS: z.string().optional(),
+  SSO_JWT_SECRET: z.string().min(8).optional(),
+  JWT_SECRET: z.string().min(8).optional(),
+  SSO_LOGIN_URL: z.string().url().default("https://taylorarchibald.com/sso/login"),
 });
 
 export interface AppConfig {
@@ -20,6 +23,8 @@ export interface AppConfig {
   sessionTtlDays: number;
   immichProvider: "unverified" | "official-v3";
   immichAllowedBaseUrls: string[];
+  ssoJwtSecret?: string;
+  ssoLoginUrl: string;
 }
 
 function parseAllowedBaseUrls(value: string | undefined): string[] {
@@ -32,6 +37,7 @@ function parseAllowedBaseUrls(value: string | undefined): string[] {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = ConfigSchema.parse(env);
+  const ssoJwtSecret = parsed.SSO_JWT_SECRET ?? parsed.JWT_SECRET;
   return {
     host: parsed.HOST,
     port: parsed.PORT,
@@ -39,6 +45,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlDays: parsed.SESSION_TTL_DAYS,
     immichProvider: parsed.IMMICH_PROVIDER,
     immichAllowedBaseUrls: parseAllowedBaseUrls(parsed.IMMICH_ALLOWED_BASE_URLS),
+    ssoLoginUrl: parsed.SSO_LOGIN_URL,
+    ...(ssoJwtSecret ? { ssoJwtSecret } : {}),
     ...(parsed.POLO_CREDENTIAL_KEY ? { credentialKey: parsed.POLO_CREDENTIAL_KEY } : {}),
     ...(parsed.POLO_REGISTRATION_SECRET ? { registrationSecret: parsed.POLO_REGISTRATION_SECRET } : {}),
   };

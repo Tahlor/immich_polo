@@ -12,6 +12,9 @@ Polo has its own accounts. Usernames are normalized to lowercase; passwords are 
 
 - `POST /auth/register` — `inviteCode` (single-use) or `registrationSecret` (bootstrap), plus `username`, `displayName`, `password`; returns `{token, expiresAt, user}`.
 - `POST /auth/login` — username/password session creation.
+- `POST /auth/sso` — verifies `.taylorarchibald.com` `universal_sso_token` HS256 JWT cookie (using `SSO_JWT_SECRET`), finds or creates the matching Polo user, and returns a normal Polo bearer session.
+- `GET /auth/sso/mobile-callback` — native Android browser SSO callback; redirects to Universal SSO login if unauthenticated, or redirects to `immichpolo://?sso_code=<code>` with a 120s single-use exchange code.
+- `POST /auth/sso/exchange` — exchanges a single-use `sso_code` for a Polo bearer session.
 - `GET /auth/me` — current user (including `notificationEnabled`).
 - `PATCH /auth/me` — update current user preferences (`notificationEnabled`).
 - `POST /auth/logout` — deletes current session, `204`.

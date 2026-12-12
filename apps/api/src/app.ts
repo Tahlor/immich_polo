@@ -25,6 +25,7 @@ export interface BuildAppOptions {
   credentialKey?: string;
   immichProvider?: ImmichMediaProvider;
   immichAllowedBaseUrls?: string[];
+  ssoJwtSecret?: string;
 }
 
 export function buildApp(options: BuildAppOptions = {}) {
@@ -33,6 +34,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   if (options.registrationSecret) env.POLO_REGISTRATION_SECRET = options.registrationSecret;
   if (options.credentialKey) env.POLO_CREDENTIAL_KEY = options.credentialKey;
   if (options.immichAllowedBaseUrls) env.IMMICH_ALLOWED_BASE_URLS = options.immichAllowedBaseUrls.join(",");
+  if (options.ssoJwtSecret) env.SSO_JWT_SECRET = options.ssoJwtSecret;
   const config = loadConfig(env);
   const database = createDatabase(config.databasePath);
   const app = Fastify({ logger: options.logger ?? false });

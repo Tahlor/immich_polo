@@ -29,6 +29,7 @@ import {
   createPostFromImmich,
   createThread,
   deletePost,
+  exchangeSsoCode,
   getMe,
   getSendStatus,
   listImmichAssets,
@@ -37,7 +38,9 @@ import {
   listThreads,
   listUsers,
   login,
+  loginWithSso,
   logout,
+  POLO_API_URL,
   PoloApiError,
   register,
   reschedulePost,
@@ -123,6 +126,7 @@ export default function HomeScreen() {
   const [registrationSecret, setRegistrationSecret] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
+  const [pendingSsoCode, setPendingSsoCode] = useState<string | null>(null);
 
   // Shared state
   const [busy, setBusy] = useState(false);
@@ -163,6 +167,10 @@ export default function HomeScreen() {
         const threadId = params.get("thread")?.trim();
         if (threadId) {
           setPendingThreadId(threadId);
+        }
+        const ssoCode = params.get("sso_code")?.trim();
+        if (ssoCode) {
+          setPendingSsoCode(ssoCode);
         }
       } catch {
         // Ignore malformed deep links
@@ -253,6 +261,18 @@ export default function HomeScreen() {
     setOfflineError(null);
     const token = await loadSessionToken();
     if (!token) {
+      if (Platform.OS === "web") {
+        try {
+          const sso = await loginWithSso();
+          await saveSessionToken(sso.token);
+          const current = { token: sso.token, user: sso.user };
+          sessionTokenRef.current = sso.token;
+          await refreshHome(current);
+          setSession(current);
+        } catch {
+          // Not signed into Universal SSO yet — show normal login screen.
+        }
+      }
       setBooting(false);
       return;
     }
@@ -356,6 +376,55 @@ export default function HomeScreen() {
     showImmichPicker,
     showSettings,
   ]);
+
+  useEffect(() => {
+    if (!pendingSsoCode) return;
+    const code = pendingSsoCode;
+    setPendingSsoCode(null);
+    setBusy(true);
+    setError(null);
+    void exchangeSsoCode(code)
+      .then(async (result) => {
+        await saveSessionToken(result.token);
+        const current = { token: result.token, user: result.user };
+        sessionTokenRef.current = result.token;
+        await refreshHome(current);
+        setSession(current);
+      })
+      .catch((err) => {
+        setError(formatFriendlyError(err));
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  }, [pendingSsoCode, refreshHome]);
+
+  const startSsoLogin = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        try {
+          const result = await loginWithSso();
+          await saveSessionToken(result.token);
+          const current = { token: result.token, user: result.user };
+          sessionTokenRef.current = result.token;
+          await refreshHome(current);
+          setSession(current);
+          return;
+        } catch {
+          const nextUrl = encodeURIComponent(window.location.href);
+          window.location.href = `https://taylorarchibald.com/sso/login?next=${nextUrl}`;
+          return;
+        }
+      }
+      await Linking.openURL(`${POLO_API_URL}/auth/sso/mobile-callback`);
+    } catch (err) {
+      setError(formatFriendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submitAuth = async () => {
     setBusy(true);
@@ -787,6 +856,20 @@ export default function HomeScreen() {
               Share video and photo moments with your people.
             </Text>
           </View>
+
+          <Pressable
+            disabled={busy}
+            onPress={() => void startSsoLogin()}
+            style={[
+              styles.coralButton,
+              { backgroundColor: colors.immichBlue, marginBottom: 14 },
+              busy && styles.disabled,
+            ]}
+          >
+            <Text style={[styles.coralButtonText, { color: colors.bg }]}>
+              Sign in with Universal SSO
+            </Text>
+          </Pressable>
 
           <View style={styles.segment}>
             {(["login", "register"] as const).map((mode) => {

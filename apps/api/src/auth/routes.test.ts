@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
+import { signSsoJwtForTest } from "../security/sso-jwt.js";
 
 const registrationSecret = "local-test-secret-123";
 let app: FastifyInstance | undefined;
@@ -107,5 +108,57 @@ describe("Polo authentication", () => {
       headers: { authorization: `Bearer ${alice.token}` },
     });
     expect(meRes.json().user.notificationEnabled).toBe(false);
+  });
+
+  it("authenticates via Universal SSO JWT cookie and mobile exchange code", async () => {
+    const ssoJwtSecret = "test-sso-jwt-secret-123456";
+    ({ app } = buildApp({ databasePath: ":memory:", registrationSecret, ssoJwtSecret }));
+    const jwt = signSsoJwtForTest(
+      { sub: "taylor.archibald@gmail.com", uid: 1, exp: Math.floor(Date.now() / 1000) + 3600 },
+      ssoJwtSecret,
+    );
+
+    const ssoRes = await app.inject({
+      method: "POST",
+      url: "/auth/sso",
+      headers: { cookie: `universal_sso_token=${jwt}` },
+    });
+    expect(ssoRes.statusCode).toBe(200);
+    expect(ssoRes.json().user.username).toBe("taylor.archibald@gmail.com");
+    expect(ssoRes.json().user.displayName).toBe("Taylor Archibald");
+
+    const badRes = await app.inject({
+      method: "POST",
+      url: "/auth/sso",
+      headers: { cookie: "universal_sso_token=bad.token.value" },
+    });
+    expect(badRes.statusCode).toBe(401);
+
+    // Mobile callback redirects with one-time sso_code -> exchange mints Polo session
+    const cbRes = await app.inject({
+      method: "GET",
+      url: "/auth/sso/mobile-callback",
+      headers: { cookie: `universal_sso_token=${jwt}` },
+    });
+    expect(cbRes.statusCode).toBe(302);
+    const location = cbRes.headers.location as string;
+    expect(location.startsWith("immichpolo://?sso_code=")).toBe(true);
+    const code = new URL(location).searchParams.get("sso_code")!;
+
+    const exRes = await app.inject({
+      method: "POST",
+      url: "/auth/sso/exchange",
+      payload: { code },
+    });
+    expect(exRes.statusCode).toBe(200);
+    expect(exRes.json().user.id).toBe(ssoRes.json().user.id);
+
+    // Code is single-use
+    const replayRes = await app.inject({
+      method: "POST",
+      url: "/auth/sso/exchange",
+      payload: { code },
+    });
+    expect(replayRes.statusCode).toBe(401);
   });
 });
