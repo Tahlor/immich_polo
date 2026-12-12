@@ -66,7 +66,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerPostRoutes(app, database.sqlite);
   registerSendStatusRoute(app, database.sqlite);
   registerNotificationRoutes(app, database.sqlite);
-  registerImmichRoutes(app, database.sqlite, immichProvider, credentialCrypto, config.immichAllowedBaseUrls);
+  registerImmichRoutes(app, database.sqlite, immichProvider, credentialCrypto, config.immichAllowedBaseUrls, config);
   registerExistingImmichPostRoute(app, database.sqlite, immichProvider, credentialCrypto);
   registerLocalUploadRoute(app, database.sqlite, immichProvider, credentialCrypto);
   registerMediaRoutes(app, database.sqlite, immichProvider, credentialCrypto);

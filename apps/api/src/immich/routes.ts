@@ -5,7 +5,9 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { ImmichMediaProvider, MediaStream } from "@immich-polo/immich-client";
 import { requireUser } from "../auth/routes.js";
+import type { AppConfig } from "../config.js";
 import type { CredentialCrypto } from "../security/credential-crypto.js";
+import { ensureUserImmichConnection } from "./auto-provision.js";
 import { ownedConnectionSecret } from "./connections.js";
 import { sendImmichError } from "./errors.js";
 
@@ -51,12 +53,23 @@ export function registerImmichRoutes(
   provider: ImmichMediaProvider,
   crypto: CredentialCrypto | null,
   allowedBaseUrls: string[] = [],
+  autoProvisionConfig?: Pick<
+    AppConfig,
+    | "immichDefaultBaseUrl"
+    | "immichDefaultApiKey"
+    | "immichDefaultOwnerSubjects"
+    | "immichAdminApiKey"
+    | "immichFamilyQuotaBytes"
+  >,
 ): void {
   const allowedOrigins = new Set(allowedBaseUrls.map(normalizeBaseUrl));
 
   app.get("/immich-connections", async (request, reply) => {
     const user = requireUser(request, reply, sqlite);
     if (!user) return;
+    if (autoProvisionConfig) {
+      await ensureUserImmichConnection(sqlite, user, provider, crypto, autoProvisionConfig, request.log);
+    }
     const rows = sqlite
       .prepare(
         `SELECT id, base_url AS baseUrl, immich_user_id AS immichUserId,
