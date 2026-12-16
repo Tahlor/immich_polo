@@ -106,8 +106,8 @@ export function ImmichPickerModal({
         ]}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Immich Library</Text>
-          <Pressable accessibilityLabel="Close Immich library" onPress={onClose} style={styles.closeButton}>
+          <Text style={styles.title}>Media library</Text>
+          <Pressable accessibilityLabel="Close media library" onPress={onClose} style={styles.closeButton}>
             <Text style={styles.closeText}>Done</Text>
           </Pressable>
         </View>
