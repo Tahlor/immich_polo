@@ -473,6 +473,9 @@ export default function HomeScreen() {
     setSelectedThread(null);
     setPosts([]);
     setThreads([]);
+    setInboxSearch("");
+    setCreatingGroup(false);
+    setGroupMembers([]);
     setUsers([]);
     setConnections([]);
     setImmichAssets([]);
@@ -1368,7 +1371,7 @@ const styles = StyleSheet.create({
   poloStage: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", backgroundColor: colors.black },
   featuredPost: { flex: 1, width: "100%", overflow: "hidden" },
   featuredImage: { width: "100%", height: "100%", aspectRatio: undefined, borderRadius: 0 },
-  featuredOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "rgba(0,0,0,0.25)" },
+  featuredOverlay: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "rgba(0,0,0,0.25)" },
   featuredPlay: { color: colors.white, fontSize: 36 },
   featuredText: { color: colors.white, fontSize: 16, fontWeight: "700", textAlign: "center" },
   historyHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8 },
