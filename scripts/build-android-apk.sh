@@ -97,11 +97,11 @@ cat > "$artifacts_dir/release.json" <<EOF
   "sizeBytes": ${size_bytes},
   "downloadUrl": "${download_url}",
   "archiveName": "${versioned_name}",
-  "notes": "v${version_name}: Marco Polo inbox with unread badges, thumbnail-first conversation feed, immersive player with 1x/1.5x/2x speed and Watch Unwatched queue, Immich photo/video picker, one-tap scheduling, and in-app update checks."
+  "notes": "v${version_name}: Hosted media setup, searchable inbox, group creation, featured Polo and horizontal history, automatic playback and speeds up to 3x. Live recording and pre-upload deduplication are not included in this candidate."
 }
 EOF
 
-if [[ "${PUBLISH_APK:-1}" == "1" ]]; then
+if [[ "${PUBLISH_APK:-0}" == "1" ]]; then
   for target_dir in \
     "/home/ubuntu/phone_share/apks/immich_polo" \
     "/srv/opaque-shares/6524483ea6dcbf7a346ee6f1bb94f500dc59769e20392e7f/immich_polo"; do
