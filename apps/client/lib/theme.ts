@@ -124,8 +124,8 @@ const FRIENDLY_ERROR_MAP: Record<string, string> = {
   visible_at_must_be_future: "Scheduled time must be in the future.",
   invalid_visible_at: "Please choose a valid future time.",
   immich_base_url_not_allowed: "That Immich server URL isn't allowed on this instance.",
-  immich_connection_failed: "Couldn't connect to Immich. Check the URL and API key.",
-  immich_integration_unverified: "Immich connection isn't configured on this server yet.",
+  immich_connection_failed: "Media storage is temporarily unavailable. Please try again or contact your host.",
+  immich_integration_unverified: "Media storage is temporarily unavailable. Please contact your host.",
   send_in_progress: "This Polo is still sending. Wait a moment and try again.",
   send_cancelled: "This draft was already cancelled.",
   send_post_deleted: "This Polo was already deleted.",
@@ -133,7 +133,7 @@ const FRIENDLY_ERROR_MAP: Record<string, string> = {
   http_401: "Your session has expired. Please log in again.",
   http_403: "You don't have permission to do that.",
   http_404: "We couldn't find what you were looking for.",
-  http_502: "Couldn't reach the Immich library right now. Try again shortly.",
+  http_502: "Couldn't reach media storage right now. Try again shortly.",
   http_503: "Service is temporarily unavailable. Try again in a moment.",
 };
 
