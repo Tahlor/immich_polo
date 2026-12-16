@@ -47,6 +47,7 @@ function AuthorizedVideoPlayer({
   const player = useVideoPlayer(source, (instance) => {
     instance.timeUpdateEventInterval = 2;
     instance.playbackRate = playbackRate;
+    instance.play();
     if (initialPositionMs && initialPositionMs > 0) {
       instance.currentTime = initialPositionMs / 1000;
       restoredRef.current = true;
