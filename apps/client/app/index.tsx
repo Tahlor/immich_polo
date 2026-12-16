@@ -24,7 +24,6 @@ import { PostBubble } from "../components/PostBubble";
 import { SettingsModal } from "../components/SettingsModal";
 import {
   cancelSend,
-  createImmichConnection,
   createInvite,
   createPostFromImmich,
   createThread,
@@ -44,7 +43,6 @@ import {
   PoloApiError,
   register,
   reschedulePost,
-  updateImmichConnection,
   updateMe,
   uploadLocalPost,
   type ImmichAsset,
@@ -76,7 +74,6 @@ import {
 type AppSession = { token: string; user: PublicUser };
 type AuthMode = "login" | "register";
 
-const DEFAULT_IMMICH_URL = process.env.EXPO_PUBLIC_DEFAULT_IMMICH_URL ?? "";
 const AUTO_REFRESH_MS = 15_000;
 
 function filenameFor(asset: ImagePicker.ImagePickerAsset): string {
@@ -521,17 +518,24 @@ export default function HomeScreen() {
     }
   }, [pendingThreadId, session, threads]);
 
-  const updateImmichKey = async (connectionId: string, url: string, apiKey: string): Promise<boolean> => {
-    if (!session) return false;
+  const retryStorage = async (): Promise<void> => {
+    if (!session || busy) return;
     setBusy(true);
     setSettingsError(null);
+    setError(null);
     try {
-      await updateImmichConnection(session.token, connectionId, { baseUrl: url || undefined, apiKey });
-      await refreshHome(session);
-      return true;
+      const next = await listImmichConnections(session.token);
+      if (sessionTokenRef.current !== session.token) return;
+      setConnections(next);
+      if (!next.length) {
+        const message = "Sending is temporarily unavailable. Please try again or contact your host.";
+        setSettingsError(message);
+        setError(message);
+      }
     } catch (err) {
-      setSettingsError(formatFriendlyError(err));
-      return false;
+      const message = formatFriendlyError(err);
+      setSettingsError(message);
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -586,25 +590,10 @@ export default function HomeScreen() {
     }
   };
 
-  const connectImmich = async (url: string, apiKey: string): Promise<boolean> => {
-    if (!session) return false;
-    setBusy(true);
-    setSettingsError(null);
-    try {
-      await createImmichConnection(session.token, url, apiKey);
-      await refreshHome(session);
-      return true;
-    } catch (err) {
-      setSettingsError(formatFriendlyError(err));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const loadImmichPicker = async (filter: ImmichFilter = immichFilter, cursor?: string) => {
-    if (!session || !primaryConnection) {
-      setShowSettings(true);
+    if (!session) return;
+    if (!primaryConnection) {
+      await retryStorage();
       return;
     }
     const destinationId = selectedThreadIdRef.current;
@@ -635,7 +624,7 @@ export default function HomeScreen() {
   const draftContext = () => {
     if (!session || !selectedThread) return null;
     if (!primaryConnection) {
-      setShowSettings(true);
+      void retryStorage();
       return null;
     }
     if (compose.draft && !reviewingHere) {
@@ -1024,7 +1013,7 @@ export default function HomeScreen() {
               <View style={styles.emptyFeed}>
                 <Text style={styles.emptyTitle}>Say hello with a Polo</Text>
                 <Text style={styles.emptySubtitle}>
-                  Record a quick video or pick a moment from Immich.
+                  Record a video or share a photo or video.
                 </Text>
               </View>
             )
@@ -1052,7 +1041,7 @@ export default function HomeScreen() {
             onPress={() => void loadImmichPicker("all")}
             style={[styles.barSideButton, styles.immichButton, (busy || !canChangeDraft) && styles.disabled]}
           >
-            <Text style={styles.immichButtonText}>Immich</Text>
+            <Text style={styles.immichButtonText}>Library</Text>
           </Pressable>
 
           <Pressable
@@ -1070,7 +1059,7 @@ export default function HomeScreen() {
             onPress={() => void selectLocal("phone")}
             style={[styles.barSideButton, styles.phoneButton, (busy || !canChangeDraft) && styles.disabled]}
           >
-            <Text style={styles.phoneButtonText}>Phone</Text>
+            <Text style={styles.phoneButtonText}>Gallery</Text>
           </Pressable>
         </View>
 
@@ -1128,11 +1117,10 @@ export default function HomeScreen() {
           visible={showSettings}
           user={session.user}
           connection={primaryConnection}
-          defaultImmichUrl={DEFAULT_IMMICH_URL}
           busy={busy}
           error={settingsError}
-          onConnectImmich={connectImmich}
-          onUpdateImmichKey={updateImmichKey}
+
+          onRetryStorage={retryStorage}
           onCreateInvite={handleCreateInvite}
           onToggleNotifications={handleToggleNotifications}
           onSignOut={() => void signOut()}
@@ -1183,14 +1171,12 @@ export default function HomeScreen() {
 
         {!primaryConnection && (
           <Pressable
-            onPress={() => {
-              setSettingsError(null);
-              setShowSettings(true);
-            }}
+            disabled={busy}
+            onPress={() => void retryStorage()}
             style={styles.connectBanner}
           >
             <Text style={styles.connectBannerText}>
-              Connect Immich in Settings to send Polos →
+              {busy ? "Preparing storage…" : "Sending temporarily unavailable · Tap to retry"}
             </Text>
           </Pressable>
         )}
@@ -1276,11 +1262,10 @@ export default function HomeScreen() {
         visible={showSettings}
         user={session.user}
         connection={primaryConnection}
-        defaultImmichUrl={DEFAULT_IMMICH_URL}
         busy={busy}
         error={settingsError}
-        onConnectImmich={connectImmich}
-        onUpdateImmichKey={updateImmichKey}
+
+          onRetryStorage={retryStorage}
         onCreateInvite={handleCreateInvite}
         onToggleNotifications={handleToggleNotifications}
         onSignOut={() => void signOut()}
