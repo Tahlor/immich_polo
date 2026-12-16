@@ -7,7 +7,7 @@ import { AuthorizedImage } from "./AuthorizedImage";
 import { AuthorizedVideo } from "./AuthorizedVideo";
 import { Avatar } from "./Avatar";
 
-const SPEED_OPTIONS = [1, 1.5, 2] as const;
+const SPEED_OPTIONS = [1, 1.25, 1.5, 2, 2.5, 3] as const;
 
 interface MediaPlayerModalProps {
   visible: boolean;
@@ -117,7 +117,7 @@ export function MediaPlayerModal({
         {confirmingDelete && (
           <View style={styles.confirmBar}>
             <Text style={styles.confirmText}>
-              Delete this Polo? Your original in Immich stays safe.
+              Delete this Polo? The original media stays safe.
             </Text>
             <View style={styles.confirmActions}>
               <Pressable
@@ -154,6 +154,10 @@ export function MediaPlayerModal({
               playbackRate={playbackRate}
               style={styles.videoStage}
               onWatched={(view) => onViewUpdated(post.id, view)}
+              onEnded={() => {
+                const next = posts.findIndex((candidate, index) => index > activeIndex && isPostUnwatched(candidate, myUserId));
+                if (next >= 0) onChangeIndex(next);
+              }}
             />
           ) : asset?.mediaType === "image" ? (
             <AuthorizedImage
