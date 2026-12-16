@@ -9,7 +9,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,11 +31,9 @@ interface SettingsModalProps {
   visible: boolean;
   user: PublicUser;
   connection: ImmichConnection | null;
-  defaultImmichUrl: string;
   busy: boolean;
   error: string | null;
-  onConnectImmich: (url: string, apiKey: string) => Promise<boolean>;
-  onUpdateImmichKey: (connectionId: string, url: string, apiKey: string) => Promise<boolean>;
+  onRetryStorage: () => Promise<void>;
   onCreateInvite: () => Promise<InviteSummary | null>;
   onToggleNotifications: (enabled: boolean) => Promise<void>;
   onSignOut: () => void;
@@ -47,22 +44,15 @@ export function SettingsModal({
   visible,
   user,
   connection,
-  defaultImmichUrl,
   busy,
   error,
-  onConnectImmich,
-  onUpdateImmichKey,
+  onRetryStorage,
   onCreateInvite,
   onToggleNotifications,
   onSignOut,
   onClose,
 }: SettingsModalProps) {
   const insets = useSafeAreaInsets();
-  const [immichUrl, setImmichUrl] = useState(defaultImmichUrl);
-  const [immichApiKey, setImmichApiKey] = useState("");
-  const [rotatingKey, setRotatingKey] = useState(false);
-  const [rotateUrl, setRotateUrl] = useState(connection?.baseUrl ?? defaultImmichUrl);
-  const [rotateKey, setRotateKey] = useState("");
   const [invite, setInvite] = useState<InviteSummary | null>(null);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -81,22 +71,6 @@ export function SettingsModal({
 
   const handleDownloadUpdate = (release: ReleaseManifest) => {
     void openUpdateDownload(release);
-  };
-
-  const handleConnect = async () => {
-    const ok = await onConnectImmich(immichUrl.trim(), immichApiKey.trim());
-    if (ok) {
-      setImmichApiKey("");
-    }
-  };
-
-  const handleRotateKey = async () => {
-    if (!connection) return;
-    const ok = await onUpdateImmichKey(connection.id, rotateUrl.trim(), rotateKey.trim());
-    if (ok) {
-      setRotateKey("");
-      setRotatingKey(false);
-    }
   };
 
   const handleCreateInvite = async () => {
@@ -120,7 +94,7 @@ export function SettingsModal({
       return;
     }
     await Share.share({
-      message: `Join me on Immich Polo: ${inviteLink}`,
+      message: `Join me on Polo: ${inviteLink}`,
       url: inviteLink,
     });
   };
@@ -153,122 +127,21 @@ export function SettingsModal({
             </View>
           </View>
 
-          {/* Immich Library section */}
+          {/* Storage is configured by the host, never by a participant. */}
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Immich Library</Text>
-            {connection ? (
-              <View style={styles.card}>
-                <View style={styles.statusRow}>
-                  <View style={styles.connectedPill}>
-                    <View style={styles.greenDot} />
-                    <Text style={styles.connectedText}>Connected</Text>
-                  </View>
-                  <Text style={styles.versionBadge}>v{connection.serverVersion}</Text>
-                </View>
-                <Text style={styles.mutedText}>{connection.baseUrl}</Text>
-                {rotatingKey ? (
-                  <View style={{ gap: 10, marginTop: 6 }}>
-                    <TextInput
-                      value={rotateUrl}
-                      onChangeText={setRotateUrl}
-                      placeholder="Immich server URL"
-                      placeholderTextColor={colors.subtle}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.input}
-                    />
-                    <TextInput
-                      value={rotateKey}
-                      onChangeText={setRotateKey}
-                      placeholder="New Immich API key"
-                      placeholderTextColor={colors.subtle}
-                      secureTextEntry
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.input}
-                    />
-                    {error ? <Text style={styles.errorText}>{error}</Text> : null}
-                    <View style={{ flexDirection: "row", gap: 8 }}>
-                      <Pressable
-                        onPress={() => {
-                          setRotatingKey(false);
-                          setRotateKey("");
-                        }}
-                        style={[styles.secondaryButton, { flex: 1 }]}
-                      >
-                        <Text style={styles.secondaryButtonText}>Cancel</Text>
-                      </Pressable>
-                      <Pressable
-                        disabled={busy || !rotateKey.trim()}
-                        onPress={() => void handleRotateKey()}
-                        style={[
-                          styles.primaryButton,
-                          { flex: 1 },
-                          (busy || !rotateKey.trim()) && styles.disabled,
-                        ]}
-                      >
-                        {busy ? (
-                          <ActivityIndicator size="small" color={colors.bg} />
-                        ) : (
-                          <Text style={styles.primaryButtonText}>Save New Key</Text>
-                        )}
-                      </Pressable>
-                    </View>
-                  </View>
-                ) : (
-                  <Pressable
-                    onPress={() => {
-                      setRotateUrl(connection.baseUrl);
-                      setRotatingKey(true);
-                    }}
-                    style={[styles.secondaryButton, { marginTop: 4 }]}
-                  >
-                    <Text style={styles.secondaryButtonText}>Update API Key</Text>
-                  </Pressable>
-                )}
-              </View>
-            ) : (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Connect your Immich library</Text>
-                <Text style={styles.mutedText}>
-                  Link your Immich account to send photos and videos.
-                </Text>
-                <TextInput
-                  value={immichUrl}
-                  onChangeText={setImmichUrl}
-                  placeholder="Immich server URL"
-                  placeholderTextColor={colors.subtle}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={immichApiKey}
-                  onChangeText={setImmichApiKey}
-                  placeholder="Immich API key"
-                  placeholderTextColor={colors.subtle}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.input}
-                />
-                {error ? <Text style={styles.errorText}>{error}</Text> : null}
-                <Pressable
-                  disabled={busy || !immichUrl.trim() || !immichApiKey.trim()}
-                  onPress={() => void handleConnect()}
-                  style={[
-                    styles.primaryButton,
-                    (busy || !immichUrl.trim() || !immichApiKey.trim()) && styles.disabled,
-                  ]}
-                >
-                  {busy ? (
-                    <ActivityIndicator size="small" color={colors.bg} />
-                  ) : (
-                    <Text style={styles.primaryButtonText}>Verify & Connect</Text>
-                  )}
+            <Text style={styles.sectionLabel}>Media storage</Text>
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>{connection ? "Ready to send" : "Storage temporarily unavailable"}</Text>
+              <Text style={styles.mutedText}>
+                {connection ? "Your host provides storage for your photos and videos." : "You can still watch Polos. Try again, or ask your host for help if sending remains unavailable."}
+              </Text>
+              {!connection && (
+                <Pressable disabled={busy} onPress={() => void onRetryStorage()} style={[styles.primaryButton, busy && styles.disabled]}>
+                  {busy ? <ActivityIndicator size="small" color={colors.bg} /> : <Text style={styles.primaryButtonText}>Try again</Text>}
                 </Pressable>
-              </View>
-            )}
+              )}
+              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+            </View>
           </View>
 
           {/* Invite Someone section */}
