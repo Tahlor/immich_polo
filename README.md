@@ -4,6 +4,10 @@ A private, self-hosted, Marco-Polo-style asynchronous video/photo conversation a
 
 > **Core invariant:** Immich owns canonical media bytes. Immich Polo owns conversation metadata, authorization, scheduling, watch state, and notifications.
 
+## Hosted V1 product direction
+
+**[Hosted Polo v1](docs/HOSTED_V1.md) is the controlling product specification.** Participants never configure Immich or enter API keys. The host provides isolated media storage and manages credentials server-side. Earlier manual-connection requirements are superseded.
+
 ## Current target
 
 The near-term product gate is **[#19: two standalone Android phones exchange real Immich media through the Archimedes deployment](https://github.com/Tahlor/immich_polo/issues/19)**. See [`docs/M1_TWO_PHONE_VERTICAL_SLICE.md`](docs/M1_TWO_PHONE_VERTICAL_SLICE.md).
@@ -70,7 +74,7 @@ Polo itself should not run on Pi3. The live SQLite database stays on local Archi
 V1 lets a user:
 
 1. install the standalone Android app and log into Polo;
-2. connect a permission-scoped Immich API key once;
+2. use automatically provisioned host-managed media storage (no Immich setup);
 3. open a private conversation;
 4. choose an existing old Immich photo/video and post it without copying it, **or** choose/record local media which Polo streams into Immich first;
 5. view/seek media through Polo authorization without exposing another user's Immich credential;
