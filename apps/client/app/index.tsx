@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
+import { AuthorizedImage } from "../components/AuthorizedImage";
 import { ComposeModal } from "../components/ComposeModal";
 import { ImmichPickerModal, type ImmichFilter } from "../components/ImmichPickerModal";
 import { MediaPlayerModal } from "../components/MediaPlayerModal";
@@ -66,6 +67,7 @@ import {
   colors,
   firstName,
   formatFriendlyError,
+  formatDuration,
   formatRelativeTime,
   isPostUnwatched,
   threadDisplayName,
@@ -129,6 +131,10 @@ export default function HomeScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [inboxSearch, setInboxSearch] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupMembers, setGroupMembers] = useState<string[]>([]);
+  const [showFullHistory, setShowFullHistory] = useState(false);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [connections, setConnections] = useState<ImmichConnection[]>([]);
   const [selectedThread, setSelectedThread] = useState<ThreadSummary | null>(null);
@@ -485,6 +491,7 @@ export default function HomeScreen() {
     selectedThreadIdRef.current = thread.id;
     setPosts([]);
     setSelectedThread(thread);
+    setShowFullHistory(false);
     setShowImmichPicker(false);
     setPlayerIndex(null);
     setLoadingPosts(true);
@@ -581,6 +588,23 @@ export default function HomeScreen() {
     setError(null);
     try {
       const thread = await createThread(session.token, [otherUser.id]);
+      await refreshHome(session);
+      await openThread(thread);
+    } catch (err) {
+      setError(formatFriendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startGroup = async () => {
+    if (!session || busy || groupMembers.length < 2 || groupMembers.length > 20) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const thread = await createThread(session.token, groupMembers);
+      setGroupMembers([]);
+      setCreatingGroup(false);
       await refreshHome(session);
       await openThread(thread);
     } catch (err) {
@@ -962,6 +986,10 @@ export default function HomeScreen() {
   // --- Thread Screen ---
   if (selectedThread) {
     const title = threadDisplayName(selectedThread, session.user.id);
+    const firstNew = posts.findIndex((p) => isPostUnwatched(p, session.user.id));
+    const latest = posts.reduce((idx, p, i) => p.status === "published" ? i : idx, -1);
+    const featuredIndex = firstNew >= 0 ? firstNew : latest;
+    const featured = posts[featuredIndex];
     return (
       <View style={styles.screen}>
         {/* Sticky Thread Header */}
@@ -989,7 +1017,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* Virtualized Feed */}
+        {showFullHistory ? (
         <FlatList
           data={posts}
           keyExtractor={(item) => item.id}
@@ -1019,6 +1047,50 @@ export default function HomeScreen() {
             )
           }
         />
+        ) : (
+          <View style={styles.poloStage}>
+            {loadingPosts ? <ActivityIndicator color={colors.muted} /> : featured?.assets[0] ? (
+              <Pressable style={styles.featuredPost} onPress={() => setPlayerIndex(featuredIndex)} accessibilityLabel={firstNew >= 0 ? "Watch next new Polo" : "Watch latest Polo"}>
+                <AuthorizedImage token={session.token} postId={featured.id} postAssetId={featured.assets[0].id} variant="thumbnail" resizeMode="contain" style={styles.featuredImage} />
+                <View style={styles.featuredOverlay}>
+                  <Text style={styles.featuredPlay}>▶</Text>
+                  <Text style={styles.featuredText}>{firstNew >= 0 ? "Watch next Polo" : "Watch latest Polo"} · {featured.authorDisplayName}</Text>
+                </View>
+              </Pressable>
+            ) : (
+              <View style={styles.emptyFeed}>
+                <Text style={styles.emptyTitle}>Say hello with a Polo</Text>
+                <Text style={styles.emptySubtitle}>Tap Record to send your first video.</Text>
+              </View>
+            )}
+          </View>
+        )}
+        <View style={styles.historyHeader}>
+          <Text style={styles.sectionLabel}>Polos · {posts.length}</Text>
+          <Pressable onPress={() => setShowFullHistory((value) => !value)} accessibilityLabel="Toggle conversation history">
+            <Text style={styles.connectBannerText}>{showFullHistory ? "Filmstrip" : "All history"}</Text>
+          </Pressable>
+        </View>
+        {!showFullHistory && posts.length > 0 && (
+          <View style={styles.filmstripFrame}>
+            <FlatList horizontal data={posts} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filmstrip}
+              renderItem={({ item, index }) => {
+                const asset = item.assets[0];
+                const unread = isPostUnwatched(item, session.user.id);
+                return (
+                  <Pressable onPress={() => setPlayerIndex(index)} style={styles.filmTile} accessibilityLabel={`Watch Polo from ${item.authorDisplayName}`}>
+                    <View style={[styles.filmThumb, unread && styles.filmUnread]}>
+                      {asset && <AuthorizedImage token={session.token} postId={item.id} postAssetId={asset.id} variant="thumbnail" resizeMode="cover" style={styles.filmImage} />}
+                      <Text style={styles.filmBadge}>{item.status === "scheduled" ? "Later" : asset?.mediaType === "video" ? formatDuration(asset.durationMs) || "▶" : "Photo"}</Text>
+                    </View>
+                    <Text style={styles.filmName} numberOfLines={1}>{item.authorId === session.user.id ? "You" : firstName(item.authorDisplayName)}</Text>
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        )}
 
         {/* Saved Draft Resume Pill */}
         {compose.draft && reviewingHere && !composeModalVisible && (
@@ -1183,29 +1255,41 @@ export default function HomeScreen() {
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
+        <TextInput value={inboxSearch} onChangeText={setInboxSearch} placeholder="Search conversations and people" placeholderTextColor={colors.muted} accessibilityLabel="Search conversations and people" style={styles.searchInput} />
+
         {/* People Strip */}
         {otherUsers.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>People</Text>
+            <View style={styles.historyHeader}>
+              <Text style={styles.sectionLabel}>{creatingGroup ? "Choose group members" : "People"}</Text>
+              <Pressable onPress={() => { setCreatingGroup(!creatingGroup); setGroupMembers([]); }}>
+                <Text style={styles.connectBannerText}>{creatingGroup ? "Cancel" : "+ New group"}</Text>
+              </Pressable>
+            </View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.peopleStrip}
             >
-              {otherUsers.map((person) => (
+              {otherUsers.filter((person) => person.displayName.toLowerCase().includes(inboxSearch.trim().toLowerCase())).map((person) => (
                 <Pressable
                   key={person.id}
                   disabled={busy}
-                  onPress={() => void startOrOpenDirectThread(person)}
+                  onPress={() => creatingGroup ? setGroupMembers((members) => members.includes(person.id) ? members.filter((id) => id !== person.id) : [...members, person.id]) : void startOrOpenDirectThread(person)}
                   style={styles.personItem}
                 >
-                  <Avatar name={person.displayName} seed={person.id} size={54} />
+                  <View style={groupMembers.includes(person.id) ? styles.selectedPerson : undefined}><Avatar name={person.displayName} seed={person.id} size={54} /></View>
                   <Text style={styles.personName} numberOfLines={1}>
                     {firstName(person.displayName)}
                   </Text>
                 </Pressable>
               ))}
             </ScrollView>
+            {creatingGroup && (
+              <Pressable disabled={busy || groupMembers.length < 2 || groupMembers.length > 20} onPress={() => void startGroup()} style={[styles.connectBanner, (busy || groupMembers.length < 2 || groupMembers.length > 20) && styles.disabled]}>
+                <Text style={styles.connectBannerText}>Create group ({groupMembers.length} selected)</Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -1223,7 +1307,7 @@ export default function HomeScreen() {
             </View>
           ) : (
             <View style={styles.threadList}>
-              {threads.map((thread) => {
+              {threads.filter((thread) => threadDisplayName(thread, session.user.id).toLowerCase().includes(inboxSearch.trim().toLowerCase())).map((thread) => {
                 const name = threadDisplayName(thread, session.user.id);
                 const unreadCount = thread.unreadCount ?? 0;
                 const hasUnread = unreadCount > 0;
@@ -1279,6 +1363,23 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  searchInput: { backgroundColor: colors.surface, borderRadius: 18, padding: 14, color: colors.text, fontSize: 15 },
+  selectedPerson: { borderColor: colors.emerald, borderWidth: 3, borderRadius: 32 },
+  poloStage: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", backgroundColor: colors.black },
+  featuredPost: { flex: 1, width: "100%", overflow: "hidden" },
+  featuredImage: { width: "100%", height: "100%", aspectRatio: undefined, borderRadius: 0 },
+  featuredOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "rgba(0,0,0,0.25)" },
+  featuredPlay: { color: colors.white, fontSize: 36 },
+  featuredText: { color: colors.white, fontSize: 16, fontWeight: "700", textAlign: "center" },
+  historyHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8 },
+  filmstripFrame: { height: 118 },
+  filmstrip: { gap: 8, paddingHorizontal: 12 },
+  filmTile: { width: 74, gap: 4 },
+  filmThumb: { height: 88, borderRadius: 10, overflow: "hidden", backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.border },
+  filmUnread: { borderColor: colors.emerald },
+  filmImage: { width: "100%", height: "100%", aspectRatio: undefined, borderRadius: 0 },
+  filmBadge: { position: "absolute", bottom: 2, right: 2, color: colors.white, backgroundColor: colors.scrim, fontSize: 10, padding: 3, borderRadius: 4 },
+  filmName: { color: colors.text, fontSize: 11, textAlign: "center" },
   screen: {
     flex: 1,
     backgroundColor: colors.bg,
