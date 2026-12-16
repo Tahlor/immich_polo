@@ -144,7 +144,7 @@ export function PostBubble({
           <View style={styles.scheduledControls}>
             {confirmingDelete ? (
               <View style={styles.confirmRow}>
-                <Text style={styles.confirmText}>Delete? Original stays in Immich.</Text>
+                <Text style={styles.confirmText}>Delete? The original media stays safe.</Text>
                 <View style={styles.confirmButtons}>
                   <Pressable
                     disabled={actionBusy}
