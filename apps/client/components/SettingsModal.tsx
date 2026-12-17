@@ -131,9 +131,9 @@ export function SettingsModal({
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Media storage</Text>
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>{connection ? "Ready to send" : "Storage temporarily unavailable"}</Text>
+              <Text style={styles.cardTitle}>{connection ? "Polo storage + connected library" : "Polo storage"}</Text>
               <Text style={styles.mutedText}>
-                {connection ? "Your host provides storage for your photos and videos." : "You can still watch Polos. Try again, or ask your host for help if sending remains unavailable."}
+                {connection ? "New recordings use Polo storage. Your external library is optional." : "Record and send directly. An external library is not required."}
               </Text>
               {!connection && (
                 <Pressable disabled={busy} onPress={() => void onRetryStorage()} style={[styles.primaryButton, busy && styles.disabled]}>

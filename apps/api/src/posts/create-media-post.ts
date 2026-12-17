@@ -6,7 +6,8 @@ import { enqueuePublicationEvent } from "../scheduling/outbox.js";
 export interface CreateMediaPostInput {
   threadId: string;
   authorId: string;
-  connectionId: string;
+  connectionId: string | null;
+  localMediaId?: string;
   asset: MediaAsset;
   caption?: string;
   visibleAtMs?: number;
@@ -59,14 +60,15 @@ export function createMediaPost(
     sqlite
       .prepare(
         `INSERT INTO post_assets
-         (id,post_id,position,immich_connection_id,immich_asset_id,media_type,width,height,duration_ms,captured_at)
-         VALUES (?,?,0,?,?,?,?,?,?,?)`,
+         (id,post_id,position,immich_connection_id,immich_asset_id,local_media_id,media_type,width,height,duration_ms,captured_at)
+         VALUES (?,?,0,?,?,?,?,?,?,?,?)`,
       )
       .run(
         postAssetId,
         postId,
         input.connectionId,
-        input.asset.id,
+        input.localMediaId ? null : input.asset.id,
+        input.localMediaId ?? null,
         input.asset.type,
         input.asset.width,
         input.asset.height,

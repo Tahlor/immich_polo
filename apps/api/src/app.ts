@@ -1,4 +1,8 @@
 import Fastify from "fastify";
+import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { registerNativeMediaUpload } from "./posts/local-upload.js";
 import multipart from "@fastify/multipart";
 import {
   OfficialImmichV3Provider,
@@ -20,6 +24,7 @@ import { registerThreadRoutes } from "./threads/routes.js";
 
 export interface BuildAppOptions {
   databasePath?: string;
+  mediaDirectory?: string;
   logger?: boolean;
   registrationSecret?: string;
   credentialKey?: string;
@@ -37,6 +42,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   if (options.ssoJwtSecret) env.SSO_JWT_SECRET = options.ssoJwtSecret;
   const config = loadConfig(env);
   const database = createDatabase(config.databasePath);
+  const mediaDirectory = resolve(options.mediaDirectory ?? env.POLO_MEDIA_DIRECTORY ?? (config.databasePath === ":memory:" ? resolve(tmpdir(), "polo-" + randomUUID()) : resolve(dirname(config.databasePath), "media")));
   const app = Fastify({ logger: options.logger ?? false });
   const immichProvider = options.immichProvider ?? (
     config.immichProvider === "official-v3"
@@ -66,10 +72,11 @@ export function buildApp(options: BuildAppOptions = {}) {
   registerPostRoutes(app, database.sqlite);
   registerSendStatusRoute(app, database.sqlite);
   registerNotificationRoutes(app, database.sqlite);
-  registerImmichRoutes(app, database.sqlite, immichProvider, credentialCrypto, config.immichAllowedBaseUrls, config);
+  registerImmichRoutes(app, database.sqlite, immichProvider, credentialCrypto, config.immichAllowedBaseUrls, config.immichProvider === "official-v3" ? config : undefined);
   registerExistingImmichPostRoute(app, database.sqlite, immichProvider, credentialCrypto);
   registerLocalUploadRoute(app, database.sqlite, immichProvider, credentialCrypto);
-  registerMediaRoutes(app, database.sqlite, immichProvider, credentialCrypto);
+  registerNativeMediaUpload(app, database.sqlite, mediaDirectory);
+  registerMediaRoutes(app, database.sqlite, immichProvider, credentialCrypto, mediaDirectory);
 
   app.addHook("onClose", async () => {
     database.sqlite.close();

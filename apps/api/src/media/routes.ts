@@ -1,4 +1,5 @@
 import { Readable } from "node:stream";
+import { getLocalMedia, sendLocalMedia } from "./local.js";
 import type Database from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -24,8 +25,9 @@ type MediaRow = {
   threadId: string;
   status: string;
   authorId: string;
-  connectionId: string;
-  immichAssetId: string;
+  connectionId: string | null;
+  immichAssetId: string | null;
+  localMediaId: string | null;
   mediaType: "image" | "video";
 };
 
@@ -39,7 +41,7 @@ function resolveAuthorizedAsset(
     .prepare(
       `SELECT p.thread_id AS threadId, p.status, p.author_id AS authorId,
               pa.immich_connection_id AS connectionId, pa.immich_asset_id AS immichAssetId,
-              pa.media_type AS mediaType
+              pa.local_media_id AS localMediaId, pa.media_type AS mediaType
        FROM posts p
        JOIN post_assets pa ON pa.post_id = p.id
        WHERE p.id = ? AND pa.id = ?`,
@@ -65,15 +67,22 @@ export function registerMediaRoutes(
   sqlite: Database.Database,
   provider: ImmichMediaProvider,
   crypto: CredentialCrypto | null,
+  mediaDirectory: string,
 ): void {
   const handler = (kind: "thumbnail" | "media") => async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request, reply, sqlite);
     if (!user) return;
-    if (!crypto) return reply.code(503).send({ error: "credential_encryption_not_configured" });
     const params = ParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "invalid_request" });
     const asset = resolveAuthorizedAsset(sqlite, user.id, params.data.postId, params.data.postAssetId);
     if (!asset) return reply.code(404).send({ error: "post_asset_not_found" });
+    if (asset.localMediaId) {
+      const media = getLocalMedia(sqlite, asset.localMediaId);
+      if (!media) return reply.code(410).send({ error: "media_missing" });
+      return sendLocalMedia(reply, mediaDirectory, media, request.headers.range, kind === "thumbnail");
+    }
+    if (!crypto) return reply.code(503).send({ error: "credential_encryption_not_configured" });
+    if (!asset.connectionId || !asset.immichAssetId) return reply.code(410).send({ error: "media_missing" });
     const stored = findImmichConnection(sqlite, asset.connectionId);
     if (!stored) return reply.code(410).send({ error: "immich_connection_missing" });
     const secret = connectionSecret(stored, crypto);

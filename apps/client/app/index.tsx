@@ -238,7 +238,7 @@ export default function HomeScreen() {
     const [nextThreads, nextUsers, nextConnections] = await Promise.all([
       listThreads(current.token),
       listUsers(current.token),
-      listImmichConnections(current.token),
+      listImmichConnections(current.token).catch(() => []),
     ]);
     if (sessionTokenRef.current !== current.token && sessionTokenRef.current !== null) return;
     setThreads(nextThreads);
@@ -538,7 +538,7 @@ export default function HomeScreen() {
       if (sessionTokenRef.current !== session.token) return;
       setConnections(next);
       if (!next.length) {
-        const message = "Sending is temporarily unavailable. Please try again or contact your host.";
+        const message = "No external library connected. Ordinary Polos still work.";
         setSettingsError(message);
         setError(message);
       }
@@ -648,12 +648,9 @@ export default function HomeScreen() {
     }
   };
 
-  const draftContext = () => {
+  const draftContext = (source: "local" | "immich" = "local") => {
     if (!session || !selectedThread) return null;
-    if (!primaryConnection) {
-      void retryStorage();
-      return null;
-    }
+    if (source === "immich" && !primaryConnection) return null;
     if (compose.draft && !reviewingHere) {
       setError(`Finish or cancel your draft for ${compose.draft.destination} first.`);
       return null;
@@ -661,14 +658,14 @@ export default function HomeScreen() {
     return {
       threadId: selectedThread.id,
       destination: threadDisplayName(selectedThread, session.user.id),
-      connectionId: primaryConnection.id,
+      connectionId: source === "immich" ? primaryConnection!.id : "local",
       caption: compose.draft?.caption ?? "",
       scheduleMinutes: compose.draft?.scheduleMinutes ?? "",
     };
   };
 
   const selectExisting = (asset: ImmichAsset) => {
-    const context = draftContext();
+    const context = draftContext("immich");
     if (!context) return;
     composer.select({ ...context, media: { source: "immich", asset } });
     setShowImmichPicker(false);
@@ -709,9 +706,14 @@ export default function HomeScreen() {
           mediaType: asset.type === "video" ? "video" : "image",
           capturedAt: safeCapturedAt(asset.exif?.DateTimeOriginal),
         };
-        composer.select({ ...context, media });
+        composer.select({ ...context, media, ...(source === "camera" ? { caption: "", scheduleMinutes: "" } : {}) });
         setShowImmichPicker(false);
-        setComposeModalVisible(true);
+        if (source === "camera") {
+          setComposeModalVisible(false);
+          void confirmSend(false);
+        } else {
+          setComposeModalVisible(true);
+        }
       }
     } catch (err) {
       setError(formatFriendlyError(err));
@@ -1099,7 +1101,7 @@ export default function HomeScreen() {
         {compose.draft && reviewingHere && !composeModalVisible && (
           <Pressable onPress={() => setComposeModalVisible(true)} style={styles.resumeDraftBar}>
             <Text style={styles.resumeDraftText}>
-              {compose.attempt ? "Send paused — tap to retry draft" : "Draft ready — tap to continue"}
+              {sending ? "Sending Polo…" : compose.attempt ? "Send paused — tap to retry draft" : "Draft ready — tap to continue"}
             </Text>
           </Pressable>
         )}
@@ -1112,7 +1114,7 @@ export default function HomeScreen() {
           ]}
         >
           <Pressable
-            disabled={busy || !canChangeDraft}
+            disabled={busy || !canChangeDraft || !primaryConnection}
             onPress={() => void loadImmichPicker("all")}
             style={[styles.barSideButton, styles.immichButton, (busy || !canChangeDraft) && styles.disabled]}
           >
@@ -1251,7 +1253,7 @@ export default function HomeScreen() {
             style={styles.connectBanner}
           >
             <Text style={styles.connectBannerText}>
-              {busy ? "Preparing storage…" : "Sending temporarily unavailable · Tap to retry"}
+              {busy ? "Checking library…" : "Optional media library · Tap to refresh"}
             </Text>
           </Pressable>
         )}

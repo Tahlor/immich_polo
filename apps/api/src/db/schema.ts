@@ -103,14 +103,21 @@ export const sendRequests = sqliteTable("send_requests", {
   updatedAt: timestamp("updated_at").notNull(),
 }, (table) => [primaryKey({ columns: [table.authorId, table.sendId] })]);
 
+export const localMedia = sqliteTable("local_media", {
+  id: text("id").primaryKey(),
+  contentType: text("content_type").notNull(),
+  byteSize: integer("byte_size").notNull(),
+  createdAt: timestamp("created_at").notNull(),
+});
 export const postAssets = sqliteTable(
   "post_assets",
   {
     id: text("id").primaryKey(),
     postId: text("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
     position: integer("position").notNull(),
-    immichConnectionId: text("immich_connection_id").notNull().references(() => immichConnections.id, { onDelete: "restrict" }),
-    immichAssetId: text("immich_asset_id").notNull(),
+    immichConnectionId: text("immich_connection_id").references(() => immichConnections.id, { onDelete: "restrict" }),
+    immichAssetId: text("immich_asset_id"),
+    localMediaId: text("local_media_id").references(() => localMedia.id, { onDelete: "restrict" }),
     mediaType: text("media_type", { enum: ["image", "video"] }).notNull(),
     width: integer("width"),
     height: integer("height"),
